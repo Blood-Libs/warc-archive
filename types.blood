@@ -1,0 +1,589 @@
+/// Core ISO 28500 WARC 1.0 & 1.1 types: `ByteRange`, `WarcVersion`, `RecordType`,
+/// `TruncatedReason`, `DigestValue`, and zero-copy `*Kind` / `*Ref` counterparts.
+namespace warc_archive
+
+/// Standard WARC 1.0 revisit profile URI for identical payload digest deduplication.
+pub const PROFILE_IDENTICAL_PAYLOAD_1_0: str = "http://netpreserve.org/warc/1.0/revisit/identical-payload-digest"
+
+/// Standard WARC 1.0 revisit profile URI for HTTP 304 Not Modified responses.
+pub const PROFILE_SERVER_NOT_MODIFIED_1_0: str = "http://netpreserve.org/warc/1.0/revisit/server-not-modified"
+
+/// Standard WARC 1.1 revisit profile URI for identical payload digest deduplication.
+pub const PROFILE_IDENTICAL_PAYLOAD_1_1: str = "http://netpreserve.org/warc/1.1/revisit/identical-payload-digest"
+
+/// Standard WARC 1.1 revisit profile URI for HTTP 304 Not Modified responses.
+pub const PROFILE_SERVER_NOT_MODIFIED_1_1: str = "http://netpreserve.org/warc/1.1/revisit/server-not-modified"
+
+/// Zero-copy half-open byte span `[start, end)` into an archive byte buffer `[u8]`.
+@derive(Copy, Eq, Show)
+pub struct ByteRange {
+    pub start: u64
+    pub end: u64
+}
+
+/// Empty byte range `[0, 0)`.
+pub const EMPTY_RANGE: ByteRange = ByteRange { start: 0u64, end: 0u64 }
+
+/// Constructs a `ByteRange` spanning `[start, end)`.
+@inline
+pub fn ByteRange.new(start: u64, end: u64) -> ByteRange {
+    ByteRange { start, end }
+}
+
+/// Returns the byte length of the range.
+@inline
+pub fn ByteRange.len(r: ByteRange) -> u64 {
+    if r.end >= r.start { r.end - r.start } else { 0u64 }
+}
+
+/// Returns `true` when the range has zero length.
+@inline
+pub fn ByteRange.is_empty(r: ByteRange) -> bool {
+    r.end <= r.start
+}
+
+/// Borrows the underlying slice `data[r.start..r.end]` with zero allocation.
+@inline
+pub fn ByteRange.slice(r: ByteRange, data: [u8]) -> [u8] {
+    if r.start <= r.end && r.end <= data.len() {
+        data[r.start..r.end]
+    } else {
+        data[0u64..0u64]
+    }
+}
+
+/// Validates UTF-8 and copies the slice into an owned `str`.
+pub fn ByteRange.to_str(r: ByteRange, data: [u8]) -> str fails { WarcError } {
+    let s: [u8] = r.slice(data)
+    std.bytes.to_str(s) catch {
+        std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: r.start + at },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ASCII helpers (zero-alloc)
+// ---------------------------------------------------------------------------
+
+@inline
+pub fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+@inline
+pub fn is_ascii_ows(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+/// ISO 28500 / RFC 2616 header token character predicate.
+@inline
+pub fn is_header_token_byte(b: u8) -> bool {
+    if b <= 32u8 || b >= 127u8 {
+        return false
+    }
+    match b {
+        40u8 | 41u8 | 60u8 | 62u8 | 64u8 | 44u8 | 59u8 | 58u8
+        | 34u8 | 47u8 | 91u8 | 93u8 | 63u8 | 61u8 | 123u8 | 125u8 | 92u8 => false,
+        _ => true,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WarcVersion (owned + zero-copy Kind)
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation WARC version classifier used in `WarcRecordRef`.
+@derive(Copy, Eq, Show)
+pub enum WarcVersionKind {
+    Warc1_0
+    Warc1_1
+    Other
+}
+
+/// Classifies a WARC version token (the bytes after `WARC/`) with zero allocation.
+@inline
+pub fn WarcVersionKind.parse_bytes(data: [u8], start: u64, end: u64) -> WarcVersionKind {
+    if end <= start || end > data.len() {
+        return .Other
+    }
+    let len: u64 = end - start
+    if len == 3u64 && data[start] == 49u8 && data[start + 1u64] == 46u8 {
+        let minor: u8 = data[start + 2u64]
+        if minor == 48u8 {
+            return .Warc1_0
+        }
+        if minor == 49u8 {
+            return .Warc1_1
+        }
+    }
+    .Other
+}
+
+/// Returns the canonical version string for known versions, or `""` for `Other`.
+pub fn WarcVersionKind.as_str(k: WarcVersionKind) -> str {
+    match k {
+        .Warc1_0 => "1.0",
+        .Warc1_1 => "1.1",
+        .Other => "",
+    }
+}
+
+/// Owned WARC protocol version (`1.0`, `1.1`, or an arbitrary version token).
+@derive(Eq, Show)
+pub enum WarcVersion {
+    Warc1_0
+    Warc1_1
+    Other(str)
+}
+
+/// Parses a `WarcVersion` from version bytes (e.g. `b"1.0"`, `b"1.1"`).
+pub fn WarcVersion.parse_bytes(bytes: [u8]) -> WarcVersion fails { WarcError } {
+    let k: WarcVersionKind = WarcVersionKind.parse_bytes(bytes, 0u64, bytes.len())
+    match k {
+        .Warc1_0 => .Warc1_0,
+        .Warc1_1 => .Warc1_1,
+        .Other => {
+            let s: str = std.bytes.to_str(bytes) catch {
+                std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+            }
+            .Other(move s)
+        },
+    }
+}
+
+/// Parses a `WarcVersion` from a string (e.g. `"1.0"`, `"1.1"`, or `"WARC/1.1"`).
+pub fn WarcVersion.parse(s: str) -> WarcVersion {
+    let trimmed: str = if s.starts_with("WARC/") { s[5u64..s.len()].clone() } else { s.clone() }
+    if trimmed == "1.0" {
+        .Warc1_0
+    } else if trimmed == "1.1" {
+        .Warc1_1
+    } else {
+        .Other(move trimmed)
+    }
+}
+
+/// Returns the zero-copy `WarcVersionKind` for an owned `WarcVersion`.
+pub fn WarcVersion.kind(v: WarcVersion) -> WarcVersionKind {
+    match v {
+        .Warc1_0 => .Warc1_0,
+        .Warc1_1 => .Warc1_1,
+        .Other(_) => .Other,
+    }
+}
+
+/// Returns the version token string (without the `WARC/` prefix).
+pub fn WarcVersion.as_str(v: WarcVersion) -> str {
+    match v {
+        .Warc1_0 => "1.0",
+        .Warc1_1 => "1.1",
+        .Other(s) => s.clone(),
+    }
+}
+
+/// Returns `true` for ISO 28500 standardized versions (`1.0` or `1.1`).
+pub fn WarcVersion.is_standard(v: WarcVersion) -> bool {
+    v is .Warc1_0 | .Warc1_1
+}
+
+// ---------------------------------------------------------------------------
+// RecordType (all 8 ISO 28500 types + Unknown)
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation WARC `WARC-Type` classifier covering all 8 ISO 28500 record types.
+@derive(Copy, Eq, Show)
+pub enum RecordTypeKind {
+    WarcInfo
+    Response
+    Resource
+    Request
+    Metadata
+    Revisit
+    Conversion
+    Continuation
+    Unknown
+}
+
+/// Case-insensitive zero-allocation parser for `WARC-Type` byte slices.
+/// Switches on exact length (`7..=12`) and first/third discriminator bytes.
+@inline
+pub fn RecordTypeKind.parse_bytes(data: [u8], start: u64, end: u64) -> RecordTypeKind {
+    if end <= start || end > data.len() {
+        return .Unknown
+    }
+    let len: u64 = end - start
+    match len {
+        7u64 => {
+            let b0: u8 = ascii_lower_byte(data[start])
+            if b0 == 114u8 {
+                let b2: u8 = ascii_lower_byte(data[start + 2u64])
+                if b2 == 113u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "request") {
+                    return .Request
+                }
+                if b2 == 118u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "revisit") {
+                    return .Revisit
+                }
+            }
+            .Unknown
+        },
+        8u64 => {
+            let b0: u8 = ascii_lower_byte(data[start])
+            if b0 == 114u8 {
+                let b3: u8 = ascii_lower_byte(data[start + 3u64])
+                if b3 == 112u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "response") {
+                    return .Response
+                }
+                if b3 == 111u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "resource") {
+                    return .Resource
+                }
+            } else if b0 == 119u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "warcinfo") {
+                return .WarcInfo
+            } else if b0 == 109u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "metadata") {
+                return .Metadata
+            }
+            .Unknown
+        },
+        10u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "conversion") {
+                .Conversion
+            } else {
+                .Unknown
+            }
+        },
+        12u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "continuation") {
+                .Continuation
+            } else {
+                .Unknown
+            }
+        },
+        _ => .Unknown,
+    }
+}
+
+/// Returns the canonical lowercase ISO 28500 name for a `RecordTypeKind`.
+pub fn RecordTypeKind.as_str(k: RecordTypeKind) -> str {
+    match k {
+        .WarcInfo => "warcinfo",
+        .Response => "response",
+        .Resource => "resource",
+        .Request => "request",
+        .Metadata => "metadata",
+        .Revisit => "revisit",
+        .Conversion => "conversion",
+        .Continuation => "continuation",
+        .Unknown => "unknown",
+    }
+}
+
+/// Stable numeric tag (`1..=8` for official types, `0` for `Unknown`).
+@inline
+pub fn RecordTypeKind.to_u8(k: RecordTypeKind) -> u8 {
+    match k {
+        .WarcInfo => 1u8,
+        .Response => 2u8,
+        .Resource => 3u8,
+        .Request => 4u8,
+        .Metadata => 5u8,
+        .Revisit => 6u8,
+        .Conversion => 7u8,
+        .Continuation => 8u8,
+        .Unknown => 0u8,
+    }
+}
+
+/// Owned WARC record type covering all 8 ISO 28500 types plus custom `Unknown(str)`.
+@derive(Eq, Show)
+pub enum RecordType {
+    WarcInfo
+    Response
+    Resource
+    Request
+    Metadata
+    Revisit
+    Conversion
+    Continuation
+    Unknown(str)
+}
+
+/// Parses an owned `RecordType` case-insensitively from raw bytes.
+pub fn RecordType.parse_bytes(bytes: [u8]) -> RecordType fails { WarcError } {
+    let k: RecordTypeKind = RecordTypeKind.parse_bytes(bytes, 0u64, bytes.len())
+    match k {
+        .WarcInfo => .WarcInfo,
+        .Response => .Response,
+        .Resource => .Resource,
+        .Request => .Request,
+        .Metadata => .Metadata,
+        .Revisit => .Revisit,
+        .Conversion => .Conversion,
+        .Continuation => .Continuation,
+        .Unknown => {
+            let s: str = std.bytes.to_str(bytes) catch {
+                std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+            }
+            .Unknown(move s)
+        },
+    }
+}
+
+/// Parses an owned `RecordType` case-insensitively from a string.
+pub fn RecordType.parse(s: str) -> RecordType {
+    let b: [u8] = s
+    let k: RecordTypeKind = RecordTypeKind.parse_bytes(b, 0u64, b.len())
+    match k {
+        .WarcInfo => .WarcInfo,
+        .Response => .Response,
+        .Resource => .Resource,
+        .Request => .Request,
+        .Metadata => .Metadata,
+        .Revisit => .Revisit,
+        .Conversion => .Conversion,
+        .Continuation => .Continuation,
+        .Unknown => .Unknown(s.clone()),
+    }
+}
+
+/// Returns the zero-copy `RecordTypeKind` for an owned `RecordType`.
+pub fn RecordType.kind(t: RecordType) -> RecordTypeKind {
+    match t {
+        .WarcInfo => .WarcInfo,
+        .Response => .Response,
+        .Resource => .Resource,
+        .Request => .Request,
+        .Metadata => .Metadata,
+        .Revisit => .Revisit,
+        .Conversion => .Conversion,
+        .Continuation => .Continuation,
+        .Unknown(_) => .Unknown,
+    }
+}
+
+/// Returns the canonical lowercase string for a `RecordType`.
+pub fn RecordType.as_str(t: RecordType) -> str {
+    match t {
+        .WarcInfo => "warcinfo",
+        .Response => "response",
+        .Resource => "resource",
+        .Request => "request",
+        .Metadata => "metadata",
+        .Revisit => "revisit",
+        .Conversion => "conversion",
+        .Continuation => "continuation",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TruncatedReason (ISO 28500 §5.14)
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation classifier for `WARC-Truncated` header values.
+@derive(Copy, Eq, Show)
+pub enum TruncatedReasonKind {
+    Length
+    Time
+    Disconnect
+    Unspecified
+    Other
+}
+
+/// Parses a `WARC-Truncated` reason token case-insensitively with zero allocation.
+@inline
+pub fn TruncatedReasonKind.parse_bytes(data: [u8], start: u64, end: u64) -> TruncatedReasonKind {
+    if end <= start || end > data.len() {
+        return .Other
+    }
+    let len: u64 = end - start
+    match len {
+        4u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "time") {
+                .Time
+            } else {
+                .Other
+            }
+        },
+        6u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "length") {
+                .Length
+            } else {
+                .Other
+            }
+        },
+        10u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "disconnect") {
+                .Disconnect
+            } else {
+                .Other
+            }
+        },
+        11u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "unspecified") {
+                .Unspecified
+            } else {
+                .Other
+            }
+        },
+        _ => .Other,
+    }
+}
+
+/// Canonical lowercase string for a `TruncatedReasonKind`.
+pub fn TruncatedReasonKind.as_str(k: TruncatedReasonKind) -> str {
+    match k {
+        .Length => "length",
+        .Time => "time",
+        .Disconnect => "disconnect",
+        .Unspecified => "unspecified",
+        .Other => "other",
+    }
+}
+
+/// Owned `WARC-Truncated` reason (`length`, `time`, `disconnect`, `unspecified`, or `Other(str)`).
+@derive(Eq, Show)
+pub enum TruncatedReason {
+    Length
+    Time
+    Disconnect
+    Unspecified
+    Other(str)
+}
+
+/// Parses an owned `TruncatedReason` case-insensitively from a string.
+pub fn TruncatedReason.parse(s: str) -> TruncatedReason {
+    let b: [u8] = s
+    match TruncatedReasonKind.parse_bytes(b, 0u64, b.len()) {
+        .Length => .Length,
+        .Time => .Time,
+        .Disconnect => .Disconnect,
+        .Unspecified => .Unspecified,
+        .Other => .Other(s.clone()),
+    }
+}
+
+/// Parses an owned `TruncatedReason` case-insensitively from raw bytes.
+pub fn TruncatedReason.parse_bytes(bytes: [u8]) -> TruncatedReason fails { WarcError } {
+    match TruncatedReasonKind.parse_bytes(bytes, 0u64, bytes.len()) {
+        .Length => .Length,
+        .Time => .Time,
+        .Disconnect => .Disconnect,
+        .Unspecified => .Unspecified,
+        .Other => {
+            let s: str = std.bytes.to_str(bytes) catch {
+                std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+            }
+            .Other(move s)
+        },
+    }
+}
+
+/// Returns the zero-copy `TruncatedReasonKind`.
+pub fn TruncatedReason.kind(r: TruncatedReason) -> TruncatedReasonKind {
+    match r {
+        .Length => .Length,
+        .Time => .Time,
+        .Disconnect => .Disconnect,
+        .Unspecified => .Unspecified,
+        .Other(_) => .Other,
+    }
+}
+
+/// Returns the canonical lowercase string for a `TruncatedReason`.
+pub fn TruncatedReason.as_str(r: TruncatedReason) -> str {
+    match r {
+        .Length => "length",
+        .Time => "time",
+        .Disconnect => "disconnect",
+        .Unspecified => "unspecified",
+        .Other(s) => s.clone(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DigestValue (ISO 28500 §5.8 / §5.9: `algorithm:encoded_digest`)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy parsed digest value (`algorithm:encoded_digest`, e.g. `sha1:BASE32...`).
+@derive(Copy, Eq, Show)
+pub struct DigestValueRef {
+    pub algorithm: ByteRange
+    pub encoded_digest: ByteRange
+}
+
+/// Parses `<algorithm>:<encoded-digest>` from `data[start..end]` with zero allocation.
+pub fn DigestValueRef.parse(data: [u8], start: u64, end: u64) -> DigestValueRef fails { WarcError } {
+    if end <= start || end > data.len() {
+        fail WarcError.InvalidDigest { offset: start }
+    }
+    let colon: u64 = std.bytes.find_byte(data, start, end, 58u8)
+    if colon == end || colon == start || colon + 1u64 >= end {
+        fail WarcError.InvalidDigest { offset: start }
+    }
+    // Validate algorithm token characters
+    let i: u64 = start
+    while i < colon {
+        if !is_header_token_byte(data[i]) {
+            fail WarcError.InvalidDigest { offset: i }
+        }
+        i += 1u64
+    }
+    // Validate digest body has no whitespace or control bytes
+    let j: u64 = colon + 1u64
+    while j < end {
+        let b: u8 = data[j]
+        if b <= 32u8 || b >= 127u8 {
+            fail WarcError.InvalidDigest { offset: j }
+        }
+        j += 1u64
+    }
+    DigestValueRef {
+        algorithm: ByteRange { start, end: colon },
+        encoded_digest: ByteRange { start: colon + 1u64, end },
+    }
+}
+
+/// Returns the zero-copy algorithm bytes (e.g. `b"sha1"`, `b"sha256"`).
+@inline
+pub fn DigestValueRef.algorithm_bytes(d: DigestValueRef, data: [u8]) -> [u8] {
+    d.algorithm.slice(data)
+}
+
+/// Returns the zero-copy encoded digest bytes.
+@inline
+pub fn DigestValueRef.encoded_digest_bytes(d: DigestValueRef, data: [u8]) -> [u8] {
+    d.encoded_digest.slice(data)
+}
+
+/// Converts a zero-copy `DigestValueRef` into an owned `DigestValue`.
+pub fn DigestValueRef.to_owned(d: DigestValueRef, data: [u8]) -> DigestValue fails { WarcError } {
+    let alg: str = d.algorithm.to_str(data)?
+    let dig: str = d.encoded_digest.to_str(data)?
+    DigestValue { algorithm: move alg, encoded_digest: move dig }
+}
+
+/// Owned WARC digest value (`algorithm:encoded_digest`, e.g. `sha1:...` or `sha256:...`).
+@derive(Eq, Show)
+pub struct DigestValue {
+    pub algorithm: str
+    pub encoded_digest: str
+}
+
+/// Constructs a `DigestValue` from algorithm and encoded digest strings.
+pub fn DigestValue.new(algorithm: str, encoded_digest: str) -> DigestValue {
+    DigestValue { algorithm: algorithm.clone(), encoded_digest: encoded_digest.clone() }
+}
+
+/// Parses an owned `DigestValue` from a header string such as `"sha1:UZY6V..."`.
+pub fn DigestValue.parse(s: str) -> DigestValue fails { WarcError } {
+    let b: [u8] = s
+    let dref: DigestValueRef = DigestValueRef.parse(b, 0u64, b.len())?
+    dref.to_owned(b)?
+}
+
+/// Formats a `DigestValue` as `"<algorithm>:<encoded_digest>"`.
+pub fn DigestValue.to_header_value(d: DigestValue) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(d.algorithm.len() + 1u64 + d.encoded_digest.len())
+    out.push_str(d.algorithm)
+    out.push_byte(58u8)
+    out.push_str(d.encoded_digest)
+    out.into_str() ?? ""
+}

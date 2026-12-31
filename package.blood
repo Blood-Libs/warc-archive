@@ -1,0 +1,10 @@
+/// Pure Blood streaming zero-copy parser, ISO 28500 validator, and canonical writer
+/// for WARC 1.0 (ISO 28500:2009) and WARC 1.1 (ISO 28500:2017) web archive files.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "warc_archive"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

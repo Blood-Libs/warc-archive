@@ -1,0 +1,329 @@
+/// Property-based round-trip tests and zero-trap fuzzing using `std.Tape`.
+namespace warc_archive
+
+priv fn prop_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn draw_token(mut t: std.Tape, max_len: u64) -> str {
+    let n: u64 = 1u64 + t.pick(max_len)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let pick: u64 = t.pick(28u64)
+        let ch: u8 = if pick < 26u64 {
+            (97u64 + pick).to_u8()
+        } else if pick == 26u64 {
+            45u8
+        } else {
+            48u8
+        }
+        out.push_byte(ch)
+        i += 1u64
+    }
+    out.into_str() ?? "a"
+}
+
+priv fn draw_body(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.pick(max_len + 1u64)
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let mode: u64 = t.pick(8u64)
+        let b: u8 = if mode == 0u64 {
+            13u8
+        } else if mode == 1u64 {
+            10u8
+        } else if mode == 2u64 {
+            0u8
+        } else {
+            t.pick(256u64).to_u8()
+        }
+        out.push(b)
+        i += 1u64
+    }
+    out
+}
+
+priv fn pick_record_type(mut t: std.Tape) -> RecordType {
+    match t.pick(8u64) {
+        0u64 => .WarcInfo,
+        1u64 => .Response,
+        2u64 => .Resource,
+        3u64 => .Request,
+        4u64 => .Metadata,
+        5u64 => .Revisit,
+        6u64 => .Conversion,
+        _ => .Continuation,
+    }
+}
+
+test "prop_writer_parser_byte_exact_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let stream: std.bytes.Bytes = std.bytes.Bytes.new()
+    let expected_records: Vec<WarcRecord> = []
+    let count: u64 = 1u64 + t.pick(6u64)
+
+    let i: u64 = 0u64
+    while i < count {
+        let ver: WarcVersion = if t.pick(2u64) == 0u64 { .Warc1_0 } else { .Warc1_1 }
+        let rtype: RecordType = pick_record_type(mut t)
+        let id_tok: str = draw_token(mut t, 12u64)
+        let rec_id: str = "<urn:test:$id_tok>"
+        let date: str = if ver is .Warc1_1 && t.pick(2u64) == 1u64 {
+            "2026-10-15T12:34:56.789Z"
+        } else {
+            "2026-10-15T12:34:56Z"
+        }
+        let body: Vec<u8> = draw_body(mut t, 96u64)
+
+        let b: WarcRecordBuilder = WarcRecordBuilder.new(rtype, rec_id, date)
+            .version(ver)
+            .content_type("application/octet-stream")
+            .ip_address("198.51.100.7")
+            .block_digest("sha1:UZY6V2427646525723")
+            .body(body)
+        if !(rtype is .WarcInfo) {
+            let slug: str = draw_token(mut t, 10u64)
+            b = (move b).target_uri("https://example.org/$slug")
+        }
+        if t.pick(2u64) == 1u64 {
+            let ext_val: str = draw_token(mut t, 16u64)
+            b = (move b).header(.Unknown("X-Archive-Extra"), ext_val)
+        }
+        let rec: WarcRecord = (move b).build()
+        write_record_into(rec, mut stream)?
+        expected_records.push(move rec)
+        i += 1u64
+    }
+
+    let wire: [u8] = stream.view_of()
+    let decoded: Vec<WarcRecord> = parse_all_records(wire)?
+    assert decoded.len() == expected_records.len()
+
+    let j: u64 = 0u64
+    while j < decoded.len() {
+        assert decoded[j] == expected_records[j]
+        j += 1u64
+    }
+
+    // Re-serialize and verify exact byte-for-byte identity
+    let rewritten: std.bytes.Bytes = std.bytes.Bytes.with_capacity(wire.len())
+    write_records_into(decoded.view_of(), mut rewritten)?
+    assert prop_bytes_eq(wire, rewritten.view_of())
+}
+
+test "prop_every_truncated_prefix_fails_cleanly_without_trap" {
+    let rec: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Response,
+        "<urn:uuid:55555555-5555-4555-8555-555555555555>",
+        "2026-10-15T15:00:00Z",
+    )
+        .target_uri("https://example.org/trunc")
+        .content_type("application/http; msgtype=response")
+        .body_str("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntest")
+        .build()
+    let wire: Vec<u8> = write_record(rec)?
+    let full: [u8] = wire.view_of()
+
+    // Every strict prefix 1..full.len()-1 must return a recoverable WarcError
+    let cut: u64 = 1u64
+    while cut < full.len() {
+        let prefix: [u8] = full[0u64..cut]
+        let failed: bool = try {
+            let _ = parse_record_ref(prefix)?
+            false
+        } catch {
+            WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => true,
+        }
+        assert failed
+        cut += 1u64
+    }
+}
+
+test "fuzz_untrusted_bytes_never_trap" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let completed: u64 = 0u64
+    for _ in 0u64..24u64 {
+        let raw: Vec<u8> = draw_body(mut t, 128u64)
+        let slice: [u8] = raw.view_of()
+
+        // 1. Streaming WARC parser
+        let p_ok: u64 = try {
+            let it: WarcIter = WarcIter.new(slice)
+            let steps: u64 = 0u64
+            while steps < 16u64 {
+                match it.next(slice)? {
+                    .Some(r) => {
+                        let _ = validate_record(slice, r)
+                        let _ = r.body_slice(slice).len()
+                        steps += 1u64
+                    },
+                    .None => break,
+                }
+            }
+            1u64
+        } catch {
+            WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => 1u64,
+        }
+
+        // 2. HTTP payload splitter
+        let h_ok: u64 = try {
+            let h: HttpPayloadRef = split_http_payload(slice)?
+            let hit: HttpHeaderIter = h.headers()
+            let _ = hit.next(slice)
+            1u64
+        } catch {
+            WarcError.MalformedHttpPayload { .. }
+            | WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => 1u64,
+        }
+
+        // 3. application/warc-fields iterator
+        let f_ok: u64 = try {
+            let fit: WarcFieldsIter = WarcFieldsIter.new(slice)
+            let _ = fit.next(slice)?
+            1u64
+        } catch {
+            WarcError.MalformedWarcField { .. }
+            | WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => 1u64,
+        }
+
+        // 4. Digest & date/URI validators
+        let _ = is_valid_warc_uri(slice)
+        let _ = is_valid_urn_uuid(slice)
+        let _ = is_valid_rfc3339(slice)
+        let _ = is_valid_warc_date(slice, .Warc1_0)
+        let _ = is_valid_warc_date(slice, .Warc1_1)
+        completed += p_ok + h_ok + f_ok
+    }
+    assert completed == 72u64
+}
+
+test "fuzz_mutated_valid_warc_never_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let base: Vec<u8> = write_record(
+        WarcRecordBuilder.warc1_1(
+            .Response,
+            "<urn:uuid:88888888-8888-4888-8888-888888888888>",
+            "2026-10-15T18:00:00.123Z",
+        )
+            .target_uri("https://example.org/fuzz")
+            .content_type("application/http; msgtype=response")
+            .block_digest("sha1:UZY6V2427646525723")
+            .body_str("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello world")
+            .build(),
+    )?
+
+    let completed: u64 = 0u64
+    for _ in 0u64..20u64 {
+        let mutated: Vec<u8> = base.clone()
+        let edits: u64 = 1u64 + t.pick(5u64)
+        let e: u64 = 0u64
+        while e < edits && !mutated.is_empty() {
+            let idx: u64 = t.pick(mutated.len())
+            let nb: u8 = t.pick(256u64).to_u8()
+            let _ = std.Vec.replace(mut mutated, idx, nb)?
+            e += 1u64
+        }
+        let s: [u8] = mutated.view_of()
+        let ok: u64 = try {
+            let it: WarcIter = WarcIter.new(s)
+            let n: u64 = 0u64
+            while n < 4u64 {
+                match it.next(s)? {
+                    .Some(rec) => {
+                        let _ = validate_record(s, rec)
+                        let hit: HeaderIter = rec.headers()
+                        loop {
+                            match hit.next(s)? {
+                                .Some(_) => (),
+                                .None => break,
+                            }
+                        }
+                        n += 1u64
+                    },
+                    .None => break,
+                }
+            }
+            1u64
+        } catch {
+            WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => 1u64,
+        }
+        completed += ok
+    }
+    assert completed == 20u64
+}

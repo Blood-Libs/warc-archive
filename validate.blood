@@ -1,0 +1,568 @@
+/// Rigorous ISO 28500:2009 (WARC 1.0) & ISO 28500:2017 (WARC 1.1) validation.
+///
+/// Validates mandatory headers per `RecordType`, angle-bracketed `<uri>` / `<urn:uuid:...>`
+/// syntax, RFC 3339 / ISO 8601 UTC datestamps (with version-aware fractional seconds),
+/// digest syntax, segment numbering, and prohibited header combinations.
+namespace warc_archive
+
+@inline
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+@inline
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+@inline
+priv fn is_ascii_hex(b: u8) -> bool {
+    is_ascii_digit(b) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+@inline
+priv fn parse_2digits(bytes: [u8], at: u64) -> Option<u32> {
+    if at + 2u64 > bytes.len() {
+        return .None
+    }
+    let a: u8 = bytes[at]
+    let b: u8 = bytes[at + 1u64]
+    if !is_ascii_digit(a) || !is_ascii_digit(b) {
+        return .None
+    }
+    .Some(((a - 48u8).to_u32() * 10u32) + (b - 48u8).to_u32())
+}
+
+@inline
+priv fn parse_4digits(bytes: [u8], at: u64) -> Option<u32> {
+    let .Some(hi) = parse_2digits(bytes, at) else { return .None }
+    let .Some(lo) = parse_2digits(bytes, at + 2u64) else { return .None }
+    .Some(hi * 100u32 + lo)
+}
+
+priv fn days_in_month_u32(year: u32, month: u32) -> u32 {
+    match month {
+        1u32 | 3u32 | 5u32 | 7u32 | 8u32 | 10u32 | 12u32 => 31u32,
+        4u32 | 6u32 | 9u32 | 11u32 => 30u32,
+        2u32 => {
+            let leap: bool = (year % 4u32 == 0u32 && year % 100u32 != 0u32) || (year % 400u32 == 0u32)
+            if leap { 29u32 } else { 28u32 }
+        },
+        _ => 0u32,
+    }
+}
+
+/// Validates an ISO 28500 angle-bracketed URI (`<scheme:...>`) with zero allocation.
+/// Checks `<...>` delimiters, RFC 3986 scheme syntax (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`),
+/// non-empty scheme-specific part, and absence of whitespace or control bytes.
+pub fn is_valid_warc_uri(bytes: [u8]) -> bool {
+    let n: u64 = bytes.len()
+    if n < 5u64 || bytes[0u64] != 60u8 || bytes[n - 1u64] != 62u8 {
+        return false
+    }
+    let colon: u64 = std.bytes.find_byte(bytes, 1u64, n - 1u64, 58u8)
+    if colon == n - 1u64 || colon <= 1u64 || colon + 1u64 >= n - 1u64 {
+        return false
+    }
+    if !is_ascii_alpha(bytes[1u64]) {
+        return false
+    }
+    let i: u64 = 2u64
+    while i < colon {
+        let b: u8 = bytes[i]
+        if !is_ascii_alpha(b) && !is_ascii_digit(b) && b != 43u8 && b != 45u8 && b != 46u8 {
+            return false
+        }
+        i += 1u64
+    }
+    let j: u64 = colon + 1u64
+    while j < n - 1u64 {
+        let b: u8 = bytes[j]
+        if b <= 32u8 || b >= 127u8 || b == 60u8 || b == 62u8 {
+            return false
+        }
+        j += 1u64
+    }
+    true
+}
+
+/// Validates `<urn:uuid:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx>` strictly with zero allocation.
+pub fn is_valid_urn_uuid(bytes: [u8]) -> bool {
+    if bytes.len() != 47u64 {
+        return false
+    }
+    if bytes[0u64] != 60u8 || bytes[46u64] != 62u8 {
+        return false
+    }
+    if !std.bytes.eq_ignore_ascii_case(bytes, 1u64, 10u64, "urn:uuid:") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < 36u64 {
+        let b: u8 = bytes[10u64 + i]
+        if i == 8u64 || i == 13u64 || i == 18u64 || i == 23u64 {
+            if b != 45u8 { return false }
+        } else if !is_ascii_hex(b) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Validates an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`) with zero allocation.
+pub fn is_valid_rfc3339(bytes: [u8]) -> bool {
+    let n: u64 = bytes.len()
+    if n < 20u64 {
+        return false
+    }
+    if bytes[4u64] != 45u8 || bytes[7u64] != 45u8 {
+        return false
+    }
+    let sep: u8 = bytes[10u64]
+    if sep != 84u8 && sep != 116u8 {
+        return false
+    }
+    if bytes[13u64] != 58u8 || bytes[16u64] != 58u8 {
+        return false
+    }
+    let .Some(year) = parse_4digits(bytes, 0u64) else { return false }
+    let .Some(month) = parse_2digits(bytes, 5u64) else { return false }
+    let .Some(day) = parse_2digits(bytes, 8u64) else { return false }
+    let .Some(hour) = parse_2digits(bytes, 11u64) else { return false }
+    let .Some(minute) = parse_2digits(bytes, 14u64) else { return false }
+    let .Some(second) = parse_2digits(bytes, 17u64) else { return false }
+    if month < 1u32 || month > 12u32 {
+        return false
+    }
+    let max_day: u32 = days_in_month_u32(year, month)
+    if day < 1u32 || day > max_day {
+        return false
+    }
+    if hour > 23u32 || minute > 59u32 || second > 60u32 {
+        return false
+    }
+    let pos: u64 = 19u64
+    if pos < n && bytes[pos] == 46u8 {
+        pos += 1u64
+        let frac_start: u64 = pos
+        while pos < n && is_ascii_digit(bytes[pos]) {
+            pos += 1u64
+        }
+        let frac_len: u64 = pos - frac_start
+        if frac_len == 0u64 || frac_len > 9u64 {
+            return false
+        }
+    }
+    if pos >= n {
+        return false
+    }
+    let tz: u8 = bytes[pos]
+    if tz == 90u8 || tz == 122u8 {
+        return pos + 1u64 == n
+    }
+    if tz == 43u8 || tz == 45u8 {
+        if pos + 6u64 != n || bytes[pos + 3u64] != 58u8 {
+            return false
+        }
+        let .Some(tzh) = parse_2digits(bytes, pos + 1u64) else { return false }
+        let .Some(tzm) = parse_2digits(bytes, pos + 4u64) else { return false }
+        return tzh <= 23u32 && tzm <= 59u32
+    }
+    false
+}
+
+/// Validates a `WARC-Date` value strictly against ISO 28500 for the given `WarcVersionKind`:
+/// - WARC 1.0 (`ISO 28500:2009`): exact 20-byte UTC timestamp `YYYY-MM-DDTHH:MM:SSZ`.
+/// - WARC 1.1 (`ISO 28500:2017`): UTC timestamp with optional fractional seconds `YYYY-MM-DDTHH:MM:SS[.frac]Z`.
+/// - Other versions: accepts full RFC 3339 timestamps.
+pub fn is_valid_warc_date(bytes: [u8], version: WarcVersionKind) -> bool {
+    if !is_valid_rfc3339(bytes) {
+        return false
+    }
+    let n: u64 = bytes.len()
+    match version {
+        .Warc1_0 => n == 20u64 && bytes[10u64] == 84u8 && bytes[19u64] == 90u8,
+        .Warc1_1 => bytes[10u64] == 84u8 && bytes[n - 1u64] == 90u8,
+        .Other => true,
+    }
+}
+
+priv fn push_issue(mut out: Vec<ValidationIssue>, severity: ValidationSeverity, kind: ValidationIssueKind) {
+    out.push(ValidationIssue { severity, kind })
+}
+
+priv fn is_valid_digest_range(data: [u8], r: ByteRange) -> bool {
+    try {
+        let _ = DigestValueRef.parse(data, r.start, r.end)?
+        true
+    } catch {
+        WarcError.InvalidDigest { .. }
+        | WarcError.UnexpectedEof { .. }
+        | WarcError.InvalidVersionLine { .. }
+        | WarcError.ExpectedCrlf { .. }
+        | WarcError.MalformedHeader { .. }
+        | WarcError.HeaderLimitExceeded { .. }
+        | WarcError.MissingContentLength { .. }
+        | WarcError.InvalidContentLength { .. }
+        | WarcError.TruncatedBody { .. }
+        | WarcError.InvalidRecordTerminator { .. }
+        | WarcError.InvalidUtf8 { .. }
+        | WarcError.MalformedHttpPayload { .. }
+        | WarcError.MalformedWarcField { .. }
+        | WarcError.InvalidHeaderByte { .. }
+        | WarcError.ValidationFailed { .. } => false,
+    }
+}
+
+priv fn try_parse_u64_range(data: [u8], r: ByteRange) -> Option<u64> {
+    try {
+        .Some(parse_u64_ascii(data, r.start, r.end)?)
+    } catch {
+        WarcError.InvalidContentLength { .. }
+        | WarcError.UnexpectedEof { .. }
+        | WarcError.InvalidVersionLine { .. }
+        | WarcError.ExpectedCrlf { .. }
+        | WarcError.MalformedHeader { .. }
+        | WarcError.HeaderLimitExceeded { .. }
+        | WarcError.MissingContentLength { .. }
+        | WarcError.TruncatedBody { .. }
+        | WarcError.InvalidRecordTerminator { .. }
+        | WarcError.InvalidUtf8 { .. }
+        | WarcError.InvalidDigest { .. }
+        | WarcError.MalformedHttpPayload { .. }
+        | WarcError.MalformedWarcField { .. }
+        | WarcError.InvalidHeaderByte { .. }
+        | WarcError.ValidationFailed { .. } => .None,
+    }
+}
+
+/// Performs comprehensive ISO 28500:2009 / ISO 28500:2017 validation on a parsed
+/// `WarcRecordRef`, returning all detected errors and warnings (empty `Vec` means fully valid).
+pub fn validate_record(data: [u8], rec: WarcRecordRef) -> Vec<ValidationIssue> {
+    let issues: Vec<ValidationIssue> = []
+
+    if rec.version_kind is .Other {
+        push_issue(mut issues, .Error, .UnsupportedVersion)
+    }
+    if !rec.has_content_length() {
+        push_issue(mut issues, .Error, .MissingContentLength)
+    }
+    if !rec.has_record_id() {
+        push_issue(mut issues, .Error, .MissingRecordId)
+    }
+    if !rec.has_date() {
+        push_issue(mut issues, .Error, .MissingDate)
+    }
+    if !rec.has_record_type() {
+        push_issue(mut issues, .Error, .MissingWarcType)
+    } else if rec.record_type is .Unknown {
+        push_issue(mut issues, .Error, .UnknownRecordType)
+    }
+    if rec.content_length > 0u64 && !rec.has_content_type() {
+        push_issue(mut issues, .Warning, .MissingContentTypeForBody)
+    }
+
+    // Single pass over headers to validate every header's format and record-type constraints
+    let has_profile: bool = false
+    let has_filename: bool = false
+    let has_segment_origin: bool = false
+    let has_segment_number: bool = false
+    let segment_number_val: u64 = 0u64
+    let segment_number_bad: bool = false
+    let has_segment_total_len: bool = false
+    let segment_total_bad: bool = false
+
+    let hit: HeaderIter = rec.headers()
+    loop {
+        let next_h: Option<HeaderRef> = try {
+            hit.next(data)?
+        } catch {
+            WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => .None,
+        }
+        match next_h {
+            .Some(h) => {
+                match h.kind {
+                    .RecordId => {
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            push_issue(mut issues, .Error, .InvalidRecordIdUri)
+                        }
+                    },
+                    .Date => {
+                        if !is_valid_warc_date(h.value.slice(data), rec.version_kind) {
+                            push_issue(mut issues, .Error, .InvalidDateFormat)
+                        }
+                    },
+                    .BlockDigest => {
+                        if !is_valid_digest_range(data, h.value) {
+                            push_issue(mut issues, .Error, .InvalidBlockDigest)
+                        }
+                    },
+                    .PayloadDigest => {
+                        if !is_valid_digest_range(data, h.value) {
+                            push_issue(mut issues, .Error, .InvalidPayloadDigest)
+                        }
+                    },
+                    .Truncated => {
+                        if TruncatedReasonKind.parse_bytes(data, h.value.start, h.value.end) is .Other {
+                            push_issue(mut issues, .Warning, .InvalidTruncatedReason)
+                        }
+                    },
+                    .Profile => has_profile = true,
+                    .Filename => has_filename = true,
+                    .SegmentOriginId => {
+                        has_segment_origin = true
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            push_issue(mut issues, .Error, .InvalidReferenceUri)
+                        }
+                    },
+                    .WarcinfoId | .ConcurrentTo | .RefersTo => {
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            push_issue(mut issues, .Error, .InvalidReferenceUri)
+                        }
+                    },
+                    .SegmentNumber => {
+                        has_segment_number = true
+                        match try_parse_u64_range(data, h.value) {
+                            .Some(v) => segment_number_val = v,
+                            .None => segment_number_bad = true,
+                        }
+                    },
+                    .SegmentTotalLength => {
+                        has_segment_total_len = true
+                        if try_parse_u64_range(data, h.value).is_none() {
+                            segment_total_bad = true
+                        }
+                    },
+                    .RefersToTargetUri => {
+                        if rec.version_kind is .Warc1_0 {
+                            push_issue(mut issues, .Warning, .Warc1_1HeaderInWarc1_0)
+                        }
+                    },
+                    .RefersToDate => {
+                        if rec.version_kind is .Warc1_0 {
+                            push_issue(mut issues, .Warning, .Warc1_1HeaderInWarc1_0)
+                        }
+                        if !is_valid_warc_date(h.value.slice(data), rec.version_kind) {
+                            push_issue(mut issues, .Error, .InvalidRefersToDate)
+                        }
+                    },
+                    _ => (),
+                }
+            },
+            .None => break,
+        }
+    }
+
+    match rec.record_type {
+        .WarcInfo => {
+            if rec.has_target_uri() {
+                push_issue(mut issues, .Error, .ProhibitedTargetUri)
+            }
+            if rec.has_warcinfo_id() {
+                push_issue(mut issues, .Error, .ProhibitedWarcinfoId)
+            }
+        },
+        .Response | .Resource | .Request | .Conversion => {
+            if !rec.has_target_uri() {
+                push_issue(mut issues, .Error, .MissingTargetUri)
+            }
+        },
+        .Revisit => {
+            if !rec.has_target_uri() {
+                push_issue(mut issues, .Error, .MissingTargetUri)
+            }
+            if !has_profile {
+                push_issue(mut issues, .Error, .MissingRevisitProfile)
+            }
+        },
+        .Continuation => {
+            if !rec.has_target_uri() {
+                push_issue(mut issues, .Error, .MissingTargetUri)
+            }
+            if !has_segment_origin {
+                push_issue(mut issues, .Error, .MissingSegmentOriginId)
+            }
+            if !has_segment_number || segment_number_bad || segment_number_val < 2u64 {
+                push_issue(mut issues, .Error, .InvalidSegmentNumber)
+            }
+        },
+        .Metadata | .Unknown => (),
+    }
+
+    if has_profile && !(rec.record_type is .Revisit) {
+        push_issue(mut issues, .Error, .ProhibitedProfile)
+    }
+    if has_filename && !(rec.record_type is .WarcInfo) {
+        push_issue(mut issues, .Error, .ProhibitedFilename)
+    }
+    if has_segment_origin && !(rec.record_type is .Continuation) {
+        push_issue(mut issues, .Error, .ProhibitedSegmentOriginId)
+    }
+    if has_segment_number && !(rec.record_type is .Continuation) {
+        if segment_number_bad || segment_number_val != 1u64 {
+            push_issue(mut issues, .Error, .InvalidSegmentNumber)
+        }
+    }
+    if has_segment_total_len {
+        if !(rec.record_type is .Continuation) || segment_total_bad {
+            push_issue(mut issues, .Error, .InvalidSegmentTotalLength)
+        }
+    }
+
+    issues
+}
+
+/// Zero-allocation strict ISO 28500 validator failing on the first hard spec error.
+pub fn validate_record_strict(data: [u8], rec: WarcRecordRef) fails { WarcError } {
+    if rec.version_kind is .Other {
+        fail WarcError.ValidationFailed { issue: .UnsupportedVersion }
+    }
+    if !rec.has_content_length() {
+        fail WarcError.ValidationFailed { issue: .MissingContentLength }
+    }
+    if !rec.has_record_id() {
+        fail WarcError.ValidationFailed { issue: .MissingRecordId }
+    }
+    if !rec.has_date() {
+        fail WarcError.ValidationFailed { issue: .MissingDate }
+    }
+    if !rec.has_record_type() {
+        fail WarcError.ValidationFailed { issue: .MissingWarcType }
+    }
+    if rec.record_type is .Unknown {
+        fail WarcError.ValidationFailed { issue: .UnknownRecordType }
+    }
+
+    let has_profile: bool = false
+    let has_segment_origin: bool = false
+    let has_segment_number: bool = false
+    let segment_number_val: u64 = 0u64
+
+    let hit: HeaderIter = rec.headers()
+    loop {
+        match hit.next(data)? {
+            .Some(h) => {
+                match h.kind {
+                    .RecordId => {
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            fail WarcError.ValidationFailed { issue: .InvalidRecordIdUri }
+                        }
+                    },
+                    .Date => {
+                        if !is_valid_warc_date(h.value.slice(data), rec.version_kind) {
+                            fail WarcError.ValidationFailed { issue: .InvalidDateFormat }
+                        }
+                    },
+                    .BlockDigest => {
+                        if !is_valid_digest_range(data, h.value) {
+                            fail WarcError.ValidationFailed { issue: .InvalidBlockDigest }
+                        }
+                    },
+                    .PayloadDigest => {
+                        if !is_valid_digest_range(data, h.value) {
+                            fail WarcError.ValidationFailed { issue: .InvalidPayloadDigest }
+                        }
+                    },
+                    .Profile => {
+                        if !(rec.record_type is .Revisit) {
+                            fail WarcError.ValidationFailed { issue: .ProhibitedProfile }
+                        }
+                        has_profile = true
+                    },
+                    .Filename => {
+                        if !(rec.record_type is .WarcInfo) {
+                            fail WarcError.ValidationFailed { issue: .ProhibitedFilename }
+                        }
+                    },
+                    .SegmentOriginId => {
+                        if !(rec.record_type is .Continuation) {
+                            fail WarcError.ValidationFailed { issue: .ProhibitedSegmentOriginId }
+                        }
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            fail WarcError.ValidationFailed { issue: .InvalidReferenceUri }
+                        }
+                        has_segment_origin = true
+                    },
+                    .WarcinfoId | .ConcurrentTo | .RefersTo => {
+                        if !is_valid_warc_uri(h.value.slice(data)) {
+                            fail WarcError.ValidationFailed { issue: .InvalidReferenceUri }
+                        }
+                    },
+                    .SegmentNumber => {
+                        has_segment_number = true
+                        let .Some(v) = try_parse_u64_range(data, h.value) else {
+                            fail WarcError.ValidationFailed { issue: .InvalidSegmentNumber }
+                        }
+                        segment_number_val = v
+                    },
+                    .SegmentTotalLength => {
+                        if !(rec.record_type is .Continuation) || try_parse_u64_range(data, h.value).is_none() {
+                            fail WarcError.ValidationFailed { issue: .InvalidSegmentTotalLength }
+                        }
+                    },
+                    .RefersToDate => {
+                        if !is_valid_warc_date(h.value.slice(data), rec.version_kind) {
+                            fail WarcError.ValidationFailed { issue: .InvalidRefersToDate }
+                        }
+                    },
+                    _ => (),
+                }
+            },
+            .None => break,
+        }
+    }
+
+    match rec.record_type {
+        .WarcInfo => {
+            if rec.has_target_uri() {
+                fail WarcError.ValidationFailed { issue: .ProhibitedTargetUri }
+            }
+            if rec.has_warcinfo_id() {
+                fail WarcError.ValidationFailed { issue: .ProhibitedWarcinfoId }
+            }
+        },
+        .Response | .Resource | .Request | .Conversion => {
+            if !rec.has_target_uri() {
+                fail WarcError.ValidationFailed { issue: .MissingTargetUri }
+            }
+        },
+        .Revisit => {
+            if !rec.has_target_uri() {
+                fail WarcError.ValidationFailed { issue: .MissingTargetUri }
+            }
+            if !has_profile {
+                fail WarcError.ValidationFailed { issue: .MissingRevisitProfile }
+            }
+        },
+        .Continuation => {
+            if !rec.has_target_uri() {
+                fail WarcError.ValidationFailed { issue: .MissingTargetUri }
+            }
+            if !has_segment_origin {
+                fail WarcError.ValidationFailed { issue: .MissingSegmentOriginId }
+            }
+            if !has_segment_number || segment_number_val < 2u64 {
+                fail WarcError.ValidationFailed { issue: .InvalidSegmentNumber }
+            }
+        },
+        .Metadata | .Unknown => (),
+    }
+    if has_segment_number && !(rec.record_type is .Continuation) && segment_number_val != 1u64 {
+        fail WarcError.ValidationFailed { issue: .InvalidSegmentNumber }
+    }
+}

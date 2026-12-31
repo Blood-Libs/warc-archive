@@ -1,0 +1,302 @@
+/// Payload helpers for WARC `response`/`request` HTTP blocks and
+/// `warcinfo`/`metadata` `application/warc-fields` key-value blocks (ISO 28500 §6).
+///
+/// Both helpers offer zero-allocation `@derive(Copy)` iterators/views over `[u8]`.
+namespace warc_archive
+
+// ---------------------------------------------------------------------------
+// HTTP response / request payload splitter (zero-copy)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view splitting an HTTP `response` or `request` WARC payload into its
+/// start line, HTTP headers block, and HTTP message body.
+@derive(Copy, Eq, Show)
+pub struct HttpPayloadRef {
+    pub start_line: ByteRange
+    pub headers_range: ByteRange
+    pub body_range: ByteRange
+    /// Parsed 3-digit HTTP status code for responses (e.g. `200`, `404`), or `0` for requests.
+    pub status_code: u16
+    /// `true` if the start line begins with `HTTP/`, `false` for HTTP request lines.
+    pub is_response: bool
+}
+
+/// Returns the HTTP start line bytes (status line or request line).
+@inline
+pub fn HttpPayloadRef.start_line_bytes(p: HttpPayloadRef, body: [u8]) -> [u8] {
+    p.start_line.slice(body)
+}
+
+/// Returns the raw HTTP headers block bytes (excluding start line and blank separator).
+@inline
+pub fn HttpPayloadRef.headers_bytes(p: HttpPayloadRef, body: [u8]) -> [u8] {
+    p.headers_range.slice(body)
+}
+
+/// Returns the HTTP message body bytes after the blank separator line.
+@inline
+pub fn HttpPayloadRef.body_bytes(p: HttpPayloadRef, body: [u8]) -> [u8] {
+    p.body_range.slice(body)
+}
+
+/// Returns a zero-copy `HttpHeaderIter` over all HTTP headers in the payload.
+@inline
+pub fn HttpPayloadRef.headers(p: HttpPayloadRef) -> HttpHeaderIter {
+    HttpHeaderIter { pos: p.headers_range.start, end: p.headers_range.end }
+}
+
+/// Zero-copy reference to a single HTTP header line (`Name: value`).
+@derive(Copy, Eq, Show)
+pub struct HttpHeaderRef {
+    pub name: ByteRange
+    pub value: ByteRange
+}
+
+/// Returns the raw HTTP header name slice.
+@inline
+pub fn HttpHeaderRef.name_bytes(h: HttpHeaderRef, body: [u8]) -> [u8] {
+    h.name.slice(body)
+}
+
+/// Returns the trimmed HTTP header value slice.
+@inline
+pub fn HttpHeaderRef.value_bytes(h: HttpHeaderRef, body: [u8]) -> [u8] {
+    h.value.slice(body)
+}
+
+/// Zero-copy iterator over HTTP headers inside an `HttpPayloadRef`.
+@derive(Copy, Eq, Show)
+pub struct HttpHeaderIter {
+    pub pos: u64
+    pub end: u64
+}
+
+/// Advances to the next HTTP header line with zero heap allocation.
+pub fn HttpHeaderIter.next(mut it: HttpHeaderIter, body: [u8]) -> Option<HttpHeaderRef> {
+    let limit: u64 = if it.end <= body.len() { it.end } else { body.len() }
+    while it.pos < limit {
+        let line_start: u64 = it.pos
+        let nl: u64 = std.bytes.find_byte(body, line_start, limit, 10u8)
+        let next_pos: u64 = if nl < limit { nl + 1u64 } else { limit }
+        let line_end: u64 = if nl < limit && nl > line_start && body[nl - 1u64] == 13u8 {
+            nl - 1u64
+        } else {
+            nl
+        }
+        it.pos = next_pos
+        if line_end == line_start {
+            continue
+        }
+        let colon: u64 = std.bytes.find_byte(body, line_start, line_end, 58u8)
+        if colon == line_end || colon == line_start {
+            continue
+        }
+        let name_end: u64 = colon
+        while name_end > line_start && is_ascii_ows(body[name_end - 1u64]) {
+            name_end -= 1u64
+        }
+        let val_start: u64 = colon + 1u64
+        while val_start < line_end && is_ascii_ows(body[val_start]) {
+            val_start += 1u64
+        }
+        let val_end: u64 = line_end
+        while val_end > val_start && is_ascii_ows(body[val_end - 1u64]) {
+            val_end -= 1u64
+        }
+        return .Some(HttpHeaderRef {
+            name: ByteRange { start: line_start, end: name_end },
+            value: ByteRange { start: val_start, end: val_end },
+        })
+    }
+    .None
+}
+
+/// Looks up the first HTTP header matching `name` (ASCII case-insensitive) with zero allocation.
+pub fn find_http_header(body: [u8], payload: HttpPayloadRef, name: str) -> Option<ByteRange> {
+    let it: HttpHeaderIter = payload.headers()
+    loop {
+        match it.next(body) {
+            .Some(h) => {
+                if std.bytes.eq_ignore_ascii_case(body, h.name.start, h.name.end, name) {
+                    return .Some(h.value)
+                }
+            },
+            .None => return .None,
+        }
+    }
+}
+
+priv fn parse_http_status_code(body: [u8], start: u64, end: u64) -> u16 {
+    let sp: u64 = std.bytes.find_byte(body, start, end, 32u8)
+    if sp == end || end - sp < 4u64 {
+        return 0u16
+    }
+    let d0: u8 = body[sp + 1u64]
+    let d1: u8 = body[sp + 2u64]
+    let d2: u8 = body[sp + 3u64]
+    if d0 < 48u8 || d0 > 57u8 || d1 < 48u8 || d1 > 57u8 || d2 < 48u8 || d2 > 57u8 {
+        return 0u16
+    }
+    ((d0 - 48u8).to_u16() * 100u16) + ((d1 - 48u8).to_u16() * 10u16) + (d2 - 48u8).to_u16()
+}
+
+/// Splits an HTTP `response` or `request` payload (e.g. `rec.body_slice(data)`)
+/// into start line, HTTP headers, and HTTP body with zero heap allocations.
+/// Supports both `\r\n\r\n` and `\n\n` header/body terminators.
+pub fn split_http_payload(body: [u8]) -> HttpPayloadRef fails { WarcError } {
+    let n: u64 = body.len()
+    if n == 0u64 {
+        fail WarcError.MalformedHttpPayload { offset: 0u64 }
+    }
+    let first_nl: u64 = std.bytes.find_byte(body, 0u64, n, 10u8)
+    if first_nl == n {
+        fail WarcError.MalformedHttpPayload { offset: 0u64 }
+    }
+    let start_end: u64 = if first_nl > 0u64 && body[first_nl - 1u64] == 13u8 {
+        first_nl - 1u64
+    } else {
+        first_nl
+    }
+    if start_end == 0u64 {
+        fail WarcError.MalformedHttpPayload { offset: 0u64 }
+    }
+    let is_response: bool = start_end >= 5u64
+        && std.bytes.eq_ignore_ascii_case(body, 0u64, 5u64, "HTTP/")
+    let status_code: u16 = if is_response {
+        parse_http_status_code(body, 0u64, start_end)
+    } else {
+        0u16
+    }
+    let headers_start: u64 = first_nl + 1u64
+    let cur: u64 = headers_start
+    loop {
+        if cur >= n {
+            fail WarcError.MalformedHttpPayload { offset: cur }
+        }
+        let nl: u64 = std.bytes.find_byte(body, cur, n, 10u8)
+        if nl == n {
+            fail WarcError.MalformedHttpPayload { offset: cur }
+        }
+        let line_end: u64 = if nl > cur && body[nl - 1u64] == 13u8 {
+            nl - 1u64
+        } else {
+            nl
+        }
+        if line_end == cur {
+            return HttpPayloadRef {
+                start_line: ByteRange { start: 0u64, end: start_end },
+                headers_range: ByteRange { start: headers_start, end: cur },
+                body_range: ByteRange { start: nl + 1u64, end: n },
+                status_code,
+                is_response,
+            }
+        }
+        cur = nl + 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `application/warc-fields` parser (ISO 28500 §6 — `warcinfo` & `metadata`)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy reference to a single `name: value` field inside an `application/warc-fields` block.
+@derive(Copy, Eq, Show)
+pub struct WarcFieldRef {
+    pub name: ByteRange
+    pub value: ByteRange
+}
+
+/// Returns the field name bytes.
+@inline
+pub fn WarcFieldRef.name_bytes(f: WarcFieldRef, body: [u8]) -> [u8] {
+    f.name.slice(body)
+}
+
+/// Returns the trimmed field value bytes.
+@inline
+pub fn WarcFieldRef.value_bytes(f: WarcFieldRef, body: [u8]) -> [u8] {
+    f.value.slice(body)
+}
+
+/// Zero-copy iterator over key-value fields in an `application/warc-fields` payload.
+@derive(Copy, Eq, Show)
+pub struct WarcFieldsIter {
+    pub pos: u64
+    pub end: u64
+}
+
+/// Creates a `WarcFieldsIter` over `body`.
+@inline
+pub fn WarcFieldsIter.new(body: [u8]) -> WarcFieldsIter {
+    WarcFieldsIter { pos: 0u64, end: body.len() }
+}
+
+/// Advances to the next `name: value` entry (skipping blank lines), with zero heap allocations.
+pub fn WarcFieldsIter.next(mut it: WarcFieldsIter, body: [u8]) -> Option<WarcFieldRef> fails { WarcError } {
+    let limit: u64 = if it.end <= body.len() { it.end } else { body.len() }
+    while it.pos < limit {
+        let line_start: u64 = it.pos
+        let nl: u64 = std.bytes.find_byte(body, line_start, limit, 10u8)
+        let next_pos: u64 = if nl < limit { nl + 1u64 } else { limit }
+        let line_end: u64 = if nl < limit && nl > line_start && body[nl - 1u64] == 13u8 {
+            nl - 1u64
+        } else if nl == limit && line_start < limit && body[limit - 1u64] == 13u8 {
+            limit - 1u64
+        } else {
+            nl
+        }
+        if line_end == line_start {
+            it.pos = next_pos
+            continue
+        }
+        let colon: u64 = std.bytes.find_byte(body, line_start, line_end, 58u8)
+        if colon == line_end || colon == line_start {
+            fail WarcError.MalformedWarcField { offset: line_start }
+        }
+        let name_end: u64 = colon
+        while name_end > line_start && is_ascii_ows(body[name_end - 1u64]) {
+            name_end -= 1u64
+        }
+        if name_end == line_start {
+            fail WarcError.MalformedWarcField { offset: line_start }
+        }
+        let val_start: u64 = colon + 1u64
+        while val_start < line_end && is_ascii_ows(body[val_start]) {
+            val_start += 1u64
+        }
+        let val_end: u64 = line_end
+        while val_end > val_start && is_ascii_ows(body[val_end - 1u64]) {
+            val_end -= 1u64
+        }
+        it.pos = next_pos
+        return .Some(WarcFieldRef {
+            name: ByteRange { start: line_start, end: name_end },
+            value: ByteRange { start: val_start, end: val_end },
+        })
+    }
+    .None
+}
+
+/// Owned `application/warc-fields` key-value entry.
+@derive(Eq, Show)
+pub struct WarcField {
+    pub name: str
+    pub value: str
+}
+
+/// Parses an entire `application/warc-fields` payload into owned `WarcField` entries.
+pub fn parse_warc_fields(body: [u8]) -> Vec<WarcField> fails { WarcError } {
+    let out: Vec<WarcField> = []
+    let it: WarcFieldsIter = WarcFieldsIter.new(body)
+    loop {
+        match it.next(body)? {
+            .Some(f) => {
+                let name: str = f.name.to_str(body)?
+                let value: str = f.value.to_str(body)?
+                out.push(WarcField { name: move name, value: move value })
+            },
+            .None => break,
+        }
+    }
+    out
+}

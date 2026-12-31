@@ -1,0 +1,1048 @@
+/// Streaming zero-copy ISO 28500 WARC 1.0 & 1.1 parser (`WarcIter`, `WarcRecordRef`,
+/// `HeaderIter`, `HeaderRef`) plus owned convenience model (`WarcRecord`).
+///
+/// The streaming path performs **zero heap allocations** (verified by
+/// `@budget(max_heap_allocs: 0)` tests) and uses SIMD-accelerated `std.bytes.find_byte`
+/// for line and colon scanning. `WarcRecordRef` fits within a single 64-byte cache line.
+namespace warc_archive
+
+/// Configurable options controlling WARC framing strictness and anti-DoS bounds.
+@derive(Copy, Eq, Show)
+pub struct ParseOptions {
+    /// Require `\r\n` CRLF line endings per ISO 28500 (when `false`, bare `\n` is accepted).
+    pub strict_crlf: bool = true
+    /// Allow RFC 2822 / ISO 28500 folded header continuation lines starting with SP or HTAB.
+    pub allow_folded_headers: bool = true
+    /// Require a valid `Content-Length` header on every record per ISO 28500.
+    pub require_content_length: bool = true
+    /// Require the mandatory four-byte `\r\n\r\n` record terminator after every payload block.
+    pub require_trailing_crlf_crlf: bool = true
+    /// Maximum number of headers allowed per record (anti-DoS).
+    pub max_headers: u32 = 256u32
+    /// Maximum total header block byte size per record (anti-DoS).
+    pub max_header_bytes: u64 = 65536u64
+}
+
+/// Default strict ISO 28500 parsing options.
+pub fn ParseOptions.default() -> ParseOptions {
+    ParseOptions {
+        strict_crlf: true,
+        allow_folded_headers: true,
+        require_content_length: true,
+        require_trailing_crlf_crlf: true,
+        max_headers: 256u32,
+        max_header_bytes: 65536u64,
+    }
+}
+
+priv const FLAG_CONTENT_LENGTH: u16 = 1u16
+priv const FLAG_RECORD_TYPE: u16 = 2u16
+priv const FLAG_RECORD_ID: u16 = 4u16
+priv const FLAG_DATE: u16 = 8u16
+priv const FLAG_TARGET_URI: u16 = 16u16
+priv const FLAG_CONTENT_TYPE: u16 = 32u16
+priv const FLAG_BLOCK_DIGEST: u16 = 64u16
+priv const FLAG_PAYLOAD_DIGEST: u16 = 128u16
+priv const FLAG_IP_ADDRESS: u16 = 256u16
+priv const FLAG_WARCINFO_ID: u16 = 512u16
+priv const FLAG_TRUNCATED: u16 = 1024u16
+priv const FLAG_STRICT_CRLF: u16 = 2048u16
+priv const FLAG_ALLOW_FOLDED: u16 = 4096u16
+
+priv const HITER_STRICT_CRLF: u8 = 1u8
+priv const HITER_ALLOW_FOLDED: u8 = 2u8
+
+/// Zero-copy base-10 unsigned 64-bit integer parser for `Content-Length` and segment numbers.
+pub fn parse_u64_ascii(data: [u8], start: u64, end: u64) -> u64 fails { WarcError } {
+    if end <= start || end > data.len() {
+        fail WarcError.InvalidContentLength { offset: start }
+    }
+    let acc: u64 = 0u64
+    let i: u64 = start
+    while i < end {
+        let b: u8 = data[i]
+        if b < 48u8 || b > 57u8 {
+            fail WarcError.InvalidContentLength { offset: i }
+        }
+        let digit: u64 = (b - 48u8).to_u64()
+        if acc > 1_844_674_407_370_955_161u64 {
+            fail WarcError.InvalidContentLength { offset: i }
+        }
+        let next: u64 = acc * 10u64
+        if next > std.u64.MAX - digit {
+            fail WarcError.InvalidContentLength { offset: i }
+        }
+        acc = next + digit
+        i += 1u64
+    }
+    acc
+}
+
+/// Unfolds an RFC 2822 / ISO 28500 folded header value slice by replacing each
+/// `CRLF [SP|HTAB]+` (or `LF [SP|HTAB]+`) folding break with a single ASCII space.
+pub fn unfold_header_value(raw: [u8]) -> str fails { WarcError } {
+    std.bytes.validate_utf8(raw) catch {
+        std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len())
+    let n: u64 = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = raw[i]
+        if b == 13u8 || b == 10u8 {
+            if b == 13u8 && i + 1u64 < n && raw[i + 1u64] == 10u8 {
+                i += 2u64
+            } else {
+                i += 1u64
+            }
+            while i < n && is_ascii_ows(raw[i]) {
+                i += 1u64
+            }
+            if !out.is_empty() && i < n {
+                out.push_byte(32u8)
+            }
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    out.into_str() catch {
+        std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HeaderRef & HeaderIter (zero-copy, @derive(Copy))
+// ---------------------------------------------------------------------------
+
+/// Zero-copy reference to a single parsed WARC header line (including folded continuations).
+@derive(Copy, Eq, Show)
+pub struct HeaderRef {
+    pub kind: HeaderKind
+    pub name: ByteRange
+    pub value: ByteRange
+    pub folded: bool
+}
+
+/// Returns the raw header name bytes with zero allocation.
+@inline
+pub fn HeaderRef.name_bytes(h: HeaderRef, data: [u8]) -> [u8] {
+    h.name.slice(data)
+}
+
+/// Returns the trimmed header value bytes with zero allocation.
+@inline
+pub fn HeaderRef.value_bytes(h: HeaderRef, data: [u8]) -> [u8] {
+    h.value.slice(data)
+}
+
+/// Decodes the header name as an owned UTF-8 `str`.
+pub fn HeaderRef.name_str(h: HeaderRef, data: [u8]) -> str fails { WarcError } {
+    h.name.to_str(data)?
+}
+
+/// Decodes the header value as an owned UTF-8 `str`, unfolding continuation lines if folded.
+pub fn HeaderRef.value_str(h: HeaderRef, data: [u8]) -> str fails { WarcError } {
+    if h.folded {
+        unfold_header_value(h.value.slice(data))?
+    } else {
+        h.value.to_str(data)?
+    }
+}
+
+/// Zero-copy iterator over all headers inside a `WarcRecordRef`'s header block.
+@derive(Copy, Eq, Show)
+pub struct HeaderIter {
+    pub pos: u64
+    pub end: u64
+    pub mode_flags: u8
+}
+
+/// Creates a strict ISO 28500 `HeaderIter` over `range`.
+@inline
+pub fn HeaderIter.new(range: ByteRange) -> HeaderIter {
+    HeaderIter {
+        pos: range.start,
+        end: range.end,
+        mode_flags: HITER_STRICT_CRLF | HITER_ALLOW_FOLDED,
+    }
+}
+
+/// Creates a `HeaderIter` over `range` configured from `options`.
+@inline
+pub fn HeaderIter.with_options(range: ByteRange, options: ParseOptions) -> HeaderIter {
+    let f: u8 = (if options.strict_crlf { HITER_STRICT_CRLF } else { 0u8 })
+        | (if options.allow_folded_headers { HITER_ALLOW_FOLDED } else { 0u8 })
+    HeaderIter { pos: range.start, end: range.end, mode_flags: f }
+}
+
+/// Returns `true` when all headers in the block have been visited.
+@inline
+pub fn HeaderIter.is_empty(it: HeaderIter) -> bool {
+    it.pos >= it.end
+}
+
+/// Advances to the next header line (coalescing RFC 2822 folded continuation lines when enabled).
+pub fn HeaderIter.next(mut it: HeaderIter, data: [u8]) -> Option<HeaderRef> fails { WarcError } {
+    let limit: u64 = if it.end <= data.len() { it.end } else { data.len() }
+    if it.pos >= limit {
+        return .None
+    }
+    let strict_crlf: bool = (it.mode_flags & HITER_STRICT_CRLF) != 0u8
+    let allow_folded: bool = (it.mode_flags & HITER_ALLOW_FOLDED) != 0u8
+
+    let line_start: u64 = it.pos
+    if is_ascii_ows(data[line_start]) {
+        fail WarcError.MalformedHeader { offset: line_start }
+    }
+    let nl: u64 = std.bytes.find_byte(data, line_start, limit, 10u8)
+    if nl == limit {
+        fail WarcError.UnexpectedEof { offset: line_start }
+    }
+    let line_end: u64 = if nl > line_start && data[nl - 1u64] == 13u8 {
+        nl - 1u64
+    } else if strict_crlf {
+        fail WarcError.ExpectedCrlf { offset: nl }
+    } else {
+        nl
+    }
+    if line_end == line_start {
+        it.pos = limit
+        return .None
+    }
+    let colon: u64 = std.bytes.find_byte(data, line_start, line_end, 58u8)
+    if colon == line_end {
+        fail WarcError.MalformedHeader { offset: line_start }
+    }
+    let name_end: u64 = colon
+    while name_end > line_start && is_ascii_ows(data[name_end - 1u64]) {
+        name_end -= 1u64
+    }
+    if name_end == line_start {
+        fail WarcError.MalformedHeader { offset: line_start }
+    }
+    let ni: u64 = line_start
+    while ni < name_end {
+        if !is_header_token_byte(data[ni]) {
+            fail WarcError.MalformedHeader { offset: ni }
+        }
+        ni += 1u64
+    }
+    let val_start: u64 = colon + 1u64
+    while val_start < line_end && is_ascii_ows(data[val_start]) {
+        val_start += 1u64
+    }
+    let val_end: u64 = line_end
+    let next_cur: u64 = nl + 1u64
+    let folded: bool = false
+    if allow_folded {
+        while next_cur < limit && is_ascii_ows(data[next_cur]) {
+            let fnl: u64 = std.bytes.find_byte(data, next_cur, limit, 10u8)
+            if fnl == limit {
+                fail WarcError.UnexpectedEof { offset: next_cur }
+            }
+            let fline_end: u64 = if fnl > next_cur && data[fnl - 1u64] == 13u8 {
+                fnl - 1u64
+            } else if strict_crlf {
+                fail WarcError.ExpectedCrlf { offset: fnl }
+            } else {
+                fnl
+            }
+            folded = true
+            val_end = fline_end
+            next_cur = fnl + 1u64
+        }
+    }
+    while val_end > val_start && is_ascii_ows(data[val_end - 1u64]) {
+        val_end -= 1u64
+    }
+    let kind: HeaderKind = parse_header_kind(data, line_start, name_end)
+    it.pos = next_cur
+    .Some(HeaderRef {
+        kind,
+        name: ByteRange { start: line_start, end: name_end },
+        value: ByteRange { start: val_start, end: val_end },
+        folded,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// WarcRecordRef (56-byte cache-line-sized zero-copy handle, @derive(Copy))
+// ---------------------------------------------------------------------------
+
+/// Compact 56-byte zero-copy handle to one parsed WARC record inside a `[u8]` slice.
+///
+/// Supports >4 GiB archives and payloads via 64-bit offsets, caches presence flags,
+/// `version_kind`, `record_type`, `content_length`, and `header_count`, and provides
+/// zero-allocation getters for all headers and `body_slice`.
+@derive(Copy, Eq, Show)
+pub struct WarcRecordRef {
+    pub record_start: u64
+    pub body_start: u64
+    pub content_length: u64
+    pub record_end: u64
+    pub headers_start_rel: u32
+    pub headers_end_rel: u32
+    pub header_count: u32
+    pub version_len: u16
+    pub flags: u16
+    pub version_kind: WarcVersionKind
+    pub record_type: RecordTypeKind
+}
+
+/// Returns the full record byte span (including version line, headers, body, and `\r\n\r\n`).
+@inline
+pub fn WarcRecordRef.record_range(r: WarcRecordRef) -> ByteRange {
+    ByteRange { start: r.record_start, end: r.record_end }
+}
+
+/// Returns the byte span of the version token (after `WARC/`).
+@inline
+pub fn WarcRecordRef.version_range(r: WarcRecordRef) -> ByteRange {
+    let s: u64 = r.record_start + 5u64
+    ByteRange { start: s, end: s + r.version_len.to_u64() }
+}
+
+/// Returns the byte span of the raw header block (excluding version line and blank separator).
+@inline
+pub fn WarcRecordRef.headers_range(r: WarcRecordRef) -> ByteRange {
+    ByteRange {
+        start: r.record_start + r.headers_start_rel.to_u64(),
+        end: r.record_start + r.headers_end_rel.to_u64(),
+    }
+}
+
+/// Returns the zero-copy payload `ByteRange`.
+@inline
+pub fn WarcRecordRef.body_range(r: WarcRecordRef) -> ByteRange {
+    ByteRange { start: r.body_start, end: r.body_start + r.content_length }
+}
+
+/// Returns `true` if `Content-Length` was present in the header block.
+@inline
+pub fn WarcRecordRef.has_content_length(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_CONTENT_LENGTH) != 0u16
+}
+
+/// Returns `true` if `WARC-Type` was present.
+@inline
+pub fn WarcRecordRef.has_record_type(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_RECORD_TYPE) != 0u16
+}
+
+/// Returns `true` if `WARC-Record-ID` was present.
+@inline
+pub fn WarcRecordRef.has_record_id(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_RECORD_ID) != 0u16
+}
+
+/// Returns `true` if `WARC-Date` was present.
+@inline
+pub fn WarcRecordRef.has_date(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_DATE) != 0u16
+}
+
+/// Returns `true` if `WARC-Target-URI` was present.
+@inline
+pub fn WarcRecordRef.has_target_uri(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_TARGET_URI) != 0u16
+}
+
+/// Returns `true` if `Content-Type` was present.
+@inline
+pub fn WarcRecordRef.has_content_type(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_CONTENT_TYPE) != 0u16
+}
+
+/// Returns `true` if `WARC-Block-Digest` was present.
+@inline
+pub fn WarcRecordRef.has_block_digest(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_BLOCK_DIGEST) != 0u16
+}
+
+/// Returns `true` if `WARC-Payload-Digest` was present.
+@inline
+pub fn WarcRecordRef.has_payload_digest(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_PAYLOAD_DIGEST) != 0u16
+}
+
+/// Returns `true` if `WARC-IP-Address` was present.
+@inline
+pub fn WarcRecordRef.has_ip_address(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_IP_ADDRESS) != 0u16
+}
+
+/// Returns `true` if `WARC-Warcinfo-ID` was present.
+@inline
+pub fn WarcRecordRef.has_warcinfo_id(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_WARCINFO_ID) != 0u16
+}
+
+/// Returns `true` if `WARC-Truncated` was present.
+@inline
+pub fn WarcRecordRef.has_truncated(r: WarcRecordRef) -> bool {
+    (r.flags & FLAG_TRUNCATED) != 0u16
+}
+
+/// Returns the classified WARC protocol version (`Warc1_0`, `Warc1_1`, or `Other`).
+@inline
+pub fn WarcRecordRef.version(r: WarcRecordRef) -> WarcVersionKind {
+    r.version_kind
+}
+
+/// Returns the raw version token bytes (e.g. `b"1.0"`, `b"1.1"`).
+@inline
+pub fn WarcRecordRef.version_bytes(r: WarcRecordRef, data: [u8]) -> [u8] {
+    r.version_range().slice(data)
+}
+
+/// Returns the classified `WARC-Type` (`RecordTypeKind`).
+@inline
+pub fn WarcRecordRef.warc_type(r: WarcRecordRef) -> RecordTypeKind {
+    r.record_type
+}
+
+/// Returns the parsed `Content-Length` byte count (always equal to `body_slice.len()`).
+@inline
+pub fn WarcRecordRef.content_length(r: WarcRecordRef) -> u64 {
+    r.content_length
+}
+
+/// Returns the number of headers in the record header block.
+@inline
+pub fn WarcRecordRef.header_count(r: WarcRecordRef) -> u32 {
+    r.header_count
+}
+
+/// Returns the zero-copy payload byte slice `data[body_start..body_start + content_length]`.
+@inline
+pub fn WarcRecordRef.body_slice(r: WarcRecordRef, data: [u8]) -> [u8] {
+    r.body_range().slice(data)
+}
+
+/// Returns a zero-copy `HeaderIter` over all headers in this record.
+@inline
+pub fn WarcRecordRef.headers(r: WarcRecordRef) -> HeaderIter {
+    let range: ByteRange = r.headers_range()
+    let mf: u8 = (if (r.flags & FLAG_STRICT_CRLF) != 0u16 { HITER_STRICT_CRLF } else { 0u8 })
+        | (if (r.flags & FLAG_ALLOW_FOLDED) != 0u16 { HITER_ALLOW_FOLDED } else { 0u8 })
+    HeaderIter { pos: range.start, end: range.end, mode_flags: mf }
+}
+
+/// Finds the first header matching `kind` with zero heap allocations.
+pub fn WarcRecordRef.find_header(r: WarcRecordRef, data: [u8], kind: HeaderKind) -> Option<HeaderRef> fails { WarcError } {
+    let it: HeaderIter = r.headers()
+    loop {
+        match it.next(data)? {
+            .Some(h) => {
+                if h.kind == kind {
+                    return .Some(h)
+                }
+            },
+            .None => return .None,
+        }
+    }
+}
+
+/// Finds the first header matching `name` (ASCII case-insensitive) with zero heap allocations.
+pub fn WarcRecordRef.find_header_by_name(r: WarcRecordRef, data: [u8], name: str) -> Option<HeaderRef> fails { WarcError } {
+    let it: HeaderIter = r.headers()
+    loop {
+        match it.next(data)? {
+            .Some(h) => {
+                if std.bytes.eq_ignore_ascii_case(data, h.name.start, h.name.end, name) {
+                    return .Some(h)
+                }
+            },
+            .None => return .None,
+        }
+    }
+}
+
+/// Internal infallible lookup on a header block already validated during `WarcIter.next`.
+priv fn lookup_validated_header_range(r: WarcRecordRef, data: [u8], kind: HeaderKind) -> Option<ByteRange> {
+    let it: HeaderIter = r.headers()
+    loop {
+        let next_h: Option<HeaderRef> = try {
+            it.next(data)?
+        } catch {
+            WarcError.UnexpectedEof { .. }
+            | WarcError.InvalidVersionLine { .. }
+            | WarcError.ExpectedCrlf { .. }
+            | WarcError.MalformedHeader { .. }
+            | WarcError.HeaderLimitExceeded { .. }
+            | WarcError.MissingContentLength { .. }
+            | WarcError.InvalidContentLength { .. }
+            | WarcError.TruncatedBody { .. }
+            | WarcError.InvalidRecordTerminator { .. }
+            | WarcError.InvalidUtf8 { .. }
+            | WarcError.InvalidDigest { .. }
+            | WarcError.MalformedHttpPayload { .. }
+            | WarcError.MalformedWarcField { .. }
+            | WarcError.InvalidHeaderByte { .. }
+            | WarcError.ValidationFailed { .. } => .None,
+        }
+        match next_h {
+            .Some(h) => {
+                if h.kind == kind {
+                    return .Some(h.value)
+                }
+            },
+            .None => return .None,
+        }
+    }
+}
+
+/// Returns the raw `WARC-Type` value bytes if present (zero allocation).
+pub fn WarcRecordRef.warc_type_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_record_type() { return .None }
+    match lookup_validated_header_range(r, data, .WarcType) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Record-ID` bytes if present (zero allocation).
+pub fn WarcRecordRef.record_id_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_record_id() { return .None }
+    match lookup_validated_header_range(r, data, .RecordId) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Date` bytes if present (zero allocation).
+pub fn WarcRecordRef.date_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_date() { return .None }
+    match lookup_validated_header_range(r, data, .Date) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Target-URI` bytes if present (zero allocation).
+pub fn WarcRecordRef.target_uri_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_target_uri() { return .None }
+    match lookup_validated_header_range(r, data, .TargetUri) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `Content-Type` bytes if present (zero allocation).
+pub fn WarcRecordRef.content_type_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_content_type() { return .None }
+    match lookup_validated_header_range(r, data, .ContentType) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Block-Digest` bytes if present (zero allocation).
+pub fn WarcRecordRef.block_digest_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_block_digest() { return .None }
+    match lookup_validated_header_range(r, data, .BlockDigest) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Payload-Digest` bytes if present (zero allocation).
+pub fn WarcRecordRef.payload_digest_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_payload_digest() { return .None }
+    match lookup_validated_header_range(r, data, .PayloadDigest) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-IP-Address` bytes if present (zero allocation).
+pub fn WarcRecordRef.ip_address_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_ip_address() { return .None }
+    match lookup_validated_header_range(r, data, .IpAddress) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Warcinfo-ID` bytes if present (zero allocation).
+pub fn WarcRecordRef.warcinfo_id_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_warcinfo_id() { return .None }
+    match lookup_validated_header_range(r, data, .WarcinfoId) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Returns the raw `WARC-Truncated` bytes if present (zero allocation).
+pub fn WarcRecordRef.truncated_bytes(r: WarcRecordRef, data: [u8]) -> Option<[u8]> {
+    if !r.has_truncated() { return .None }
+    match lookup_validated_header_range(r, data, .Truncated) {
+        .Some(rng) => .Some(rng.slice(data)),
+        .None => .None,
+    }
+}
+
+/// Parses `WARC-Truncated` into `TruncatedReasonKind` with zero allocation.
+pub fn WarcRecordRef.truncated_reason(r: WarcRecordRef, data: [u8]) -> Option<TruncatedReasonKind> {
+    if !r.has_truncated() { return .None }
+    match lookup_validated_header_range(r, data, .Truncated) {
+        .Some(rng) => .Some(TruncatedReasonKind.parse_bytes(data, rng.start, rng.end)),
+        .None => .None,
+    }
+}
+
+/// Parses `WARC-Block-Digest` into a zero-copy `DigestValueRef`.
+pub fn WarcRecordRef.block_digest(r: WarcRecordRef, data: [u8]) -> Option<DigestValueRef> fails { WarcError } {
+    if !r.has_block_digest() { return .None }
+    match lookup_validated_header_range(r, data, .BlockDigest) {
+        .Some(rng) => .Some(DigestValueRef.parse(data, rng.start, rng.end)?),
+        .None => .None,
+    }
+}
+
+/// Parses `WARC-Payload-Digest` into a zero-copy `DigestValueRef`.
+pub fn WarcRecordRef.payload_digest(r: WarcRecordRef, data: [u8]) -> Option<DigestValueRef> fails { WarcError } {
+    if !r.has_payload_digest() { return .None }
+    match lookup_validated_header_range(r, data, .PayloadDigest) {
+        .Some(rng) => .Some(DigestValueRef.parse(data, rng.start, rng.end)?),
+        .None => .None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WarcIter (streaming zero-copy iterator over a WARC stream/buffer)
+// ---------------------------------------------------------------------------
+
+/// Streaming zero-copy iterator yielding `WarcRecordRef` entries from a `[u8]` buffer.
+@derive(Copy, Eq, Show)
+pub struct WarcIter {
+    pub pos: u64
+    pub end: u64
+    pub options: ParseOptions
+}
+
+/// Creates a strict ISO 28500 `WarcIter` over the full `data` slice.
+@inline
+pub fn WarcIter.new(data: [u8]) -> WarcIter {
+    WarcIter { pos: 0u64, end: data.len(), options: ParseOptions.default() }
+}
+
+/// Creates a `WarcIter` over `data` with custom `ParseOptions`.
+@inline
+pub fn WarcIter.with_options(data: [u8], options: ParseOptions) -> WarcIter {
+    WarcIter { pos: 0u64, end: data.len(), options }
+}
+
+/// Returns the current byte offset within the buffer.
+@inline
+pub fn WarcIter.pos(it: WarcIter) -> u64 {
+    it.pos
+}
+
+/// Returns the remaining unparsed byte count.
+@inline
+pub fn WarcIter.remaining(it: WarcIter) -> u64 {
+    if it.end >= it.pos { it.end - it.pos } else { 0u64 }
+}
+
+/// Returns `true` when the iterator has reached the end of the buffer.
+@inline
+pub fn WarcIter.is_empty(it: WarcIter) -> bool {
+    it.pos >= it.end
+}
+
+/// Parses and returns the next WARC record as a zero-copy `WarcRecordRef`,
+/// advancing `it.pos` past the trailing `\r\n\r\n` separator.
+pub fn WarcIter.next(mut it: WarcIter, data: [u8]) -> Option<WarcRecordRef> fails { WarcError } {
+    let limit: u64 = if it.end <= data.len() { it.end } else { data.len() }
+    if it.pos >= limit {
+        return .None
+    }
+
+    let rec_start: u64 = it.pos
+    // 1. Validate "WARC/<version>\r\n"
+    if limit - rec_start < 7u64 {
+        fail WarcError.InvalidVersionLine { offset: rec_start }
+    }
+    if data[rec_start] != 87u8
+        || data[rec_start + 1u64] != 65u8
+        || data[rec_start + 2u64] != 82u8
+        || data[rec_start + 3u64] != 67u8
+        || data[rec_start + 4u64] != 47u8
+    {
+        fail WarcError.InvalidVersionLine { offset: rec_start }
+    }
+    let ver_start: u64 = rec_start + 5u64
+    let ver_nl: u64 = std.bytes.find_byte(data, ver_start, limit, 10u8)
+    if ver_nl == limit {
+        fail WarcError.InvalidVersionLine { offset: rec_start }
+    }
+    let ver_end: u64 = if ver_nl > ver_start && data[ver_nl - 1u64] == 13u8 {
+        ver_nl - 1u64
+    } else if it.options.strict_crlf {
+        fail WarcError.ExpectedCrlf { offset: ver_nl }
+    } else {
+        ver_nl
+    }
+    if ver_end <= ver_start || ver_end - ver_start > 65535u64 {
+        fail WarcError.InvalidVersionLine { offset: rec_start }
+    }
+    let vi: u64 = ver_start
+    while vi < ver_end {
+        let vb: u8 = data[vi]
+        if vb <= 32u8 || vb >= 127u8 {
+            fail WarcError.InvalidVersionLine { offset: vi }
+        }
+        vi += 1u64
+    }
+    let version_kind: WarcVersionKind = WarcVersionKind.parse_bytes(data, ver_start, ver_end)
+
+    // 2. Scan header block in a single pass with zero heap allocations
+    let headers_start: u64 = ver_nl + 1u64
+    let cur: u64 = headers_start
+    let headers_end: u64 = headers_start
+    let header_count: u32 = 0u32
+
+    let record_type: RecordTypeKind = .Unknown
+    let content_length: u64 = 0u64
+    let flags: u16 = (if it.options.strict_crlf { FLAG_STRICT_CRLF } else { 0u16 })
+        | (if it.options.allow_folded_headers { FLAG_ALLOW_FOLDED } else { 0u16 })
+
+    let max_hdr_bytes: u64 = if it.options.max_header_bytes > 0x7FFF_FFFFu64 {
+        0x7FFF_FFFFu64
+    } else {
+        it.options.max_header_bytes
+    }
+
+    loop {
+        if cur >= limit {
+            fail WarcError.UnexpectedEof { offset: cur }
+        }
+        if cur - headers_start > max_hdr_bytes {
+            fail WarcError.HeaderLimitExceeded { offset: cur }
+        }
+        let nl: u64 = std.bytes.find_byte(data, cur, limit, 10u8)
+        if nl == limit {
+            fail WarcError.UnexpectedEof { offset: cur }
+        }
+        let line_end: u64 = if nl > cur && data[nl - 1u64] == 13u8 {
+            nl - 1u64
+        } else if it.options.strict_crlf {
+            fail WarcError.ExpectedCrlf { offset: nl }
+        } else {
+            nl
+        }
+        if line_end == cur {
+            headers_end = cur
+            cur = nl + 1u64
+            break
+        }
+        if header_count >= it.options.max_headers {
+            fail WarcError.HeaderLimitExceeded { offset: cur }
+        }
+        if is_ascii_ows(data[cur]) {
+            fail WarcError.MalformedHeader { offset: cur }
+        }
+        let colon: u64 = std.bytes.find_byte(data, cur, line_end, 58u8)
+        if colon == line_end {
+            fail WarcError.MalformedHeader { offset: cur }
+        }
+        let name_end: u64 = colon
+        while name_end > cur && is_ascii_ows(data[name_end - 1u64]) {
+            name_end -= 1u64
+        }
+        if name_end == cur {
+            fail WarcError.MalformedHeader { offset: cur }
+        }
+        let ni: u64 = cur
+        while ni < name_end {
+            if !is_header_token_byte(data[ni]) {
+                fail WarcError.MalformedHeader { offset: ni }
+            }
+            ni += 1u64
+        }
+        let val_start: u64 = colon + 1u64
+        while val_start < line_end && is_ascii_ows(data[val_start]) {
+            val_start += 1u64
+        }
+        let val_end: u64 = line_end
+        let next_cur: u64 = nl + 1u64
+        if it.options.allow_folded_headers {
+            while next_cur < limit && is_ascii_ows(data[next_cur]) {
+                if next_cur - headers_start > max_hdr_bytes {
+                    fail WarcError.HeaderLimitExceeded { offset: next_cur }
+                }
+                let fnl: u64 = std.bytes.find_byte(data, next_cur, limit, 10u8)
+                if fnl == limit {
+                    fail WarcError.UnexpectedEof { offset: next_cur }
+                }
+                let fline_end: u64 = if fnl > next_cur && data[fnl - 1u64] == 13u8 {
+                    fnl - 1u64
+                } else if it.options.strict_crlf {
+                    fail WarcError.ExpectedCrlf { offset: fnl }
+                } else {
+                    fnl
+                }
+                val_end = fline_end
+                next_cur = fnl + 1u64
+            }
+        }
+        while val_end > val_start && is_ascii_ows(data[val_end - 1u64]) {
+            val_end -= 1u64
+        }
+
+        let kind: HeaderKind = parse_header_kind(data, cur, name_end)
+        match kind {
+            .ContentLength => {
+                content_length = parse_u64_ascii(data, val_start, val_end)?
+                flags = flags | FLAG_CONTENT_LENGTH
+            },
+            .WarcType => {
+                record_type = RecordTypeKind.parse_bytes(data, val_start, val_end)
+                flags = flags | FLAG_RECORD_TYPE
+            },
+            .RecordId => flags = flags | FLAG_RECORD_ID,
+            .Date => flags = flags | FLAG_DATE,
+            .TargetUri => flags = flags | FLAG_TARGET_URI,
+            .ContentType => flags = flags | FLAG_CONTENT_TYPE,
+            .BlockDigest => flags = flags | FLAG_BLOCK_DIGEST,
+            .PayloadDigest => flags = flags | FLAG_PAYLOAD_DIGEST,
+            .IpAddress => flags = flags | FLAG_IP_ADDRESS,
+            .WarcinfoId => flags = flags | FLAG_WARCINFO_ID,
+            .Truncated => flags = flags | FLAG_TRUNCATED,
+            _ => (),
+        }
+        header_count += 1u32
+        cur = next_cur
+    }
+
+    if header_count == 0u32 {
+        fail WarcError.MalformedHeader { offset: headers_start }
+    }
+    if (flags & FLAG_CONTENT_LENGTH) == 0u16 && it.options.require_content_length {
+        fail WarcError.MissingContentLength { offset: rec_start }
+    }
+
+    // 3. Slice body block (zero copy)
+    let avail: u64 = limit - cur
+    if content_length > avail {
+        fail WarcError.TruncatedBody { offset: cur, expected: content_length, available: avail }
+    }
+    let body_start: u64 = cur
+    let body_end: u64 = cur + content_length
+
+    // 4. Validate trailing \r\n\r\n separator
+    let next_pos: u64 = body_end
+    if it.options.require_trailing_crlf_crlf {
+        if limit - body_end < 4u64 {
+            fail WarcError.InvalidRecordTerminator { offset: body_end }
+        }
+        if data[body_end] != 13u8
+            || data[body_end + 1u64] != 10u8
+            || data[body_end + 2u64] != 13u8
+            || data[body_end + 3u64] != 10u8
+        {
+            fail WarcError.InvalidRecordTerminator { offset: body_end }
+        }
+        next_pos = body_end + 4u64
+    } else if limit - body_end >= 4u64
+        && data[body_end] == 13u8
+        && data[body_end + 1u64] == 10u8
+        && data[body_end + 2u64] == 13u8
+        && data[body_end + 3u64] == 10u8
+    {
+        next_pos = body_end + 4u64
+    } else if !it.options.strict_crlf
+        && limit - body_end >= 2u64
+        && data[body_end] == 10u8
+        && data[body_end + 1u64] == 10u8
+    {
+        next_pos = body_end + 2u64
+    }
+
+    it.pos = next_pos
+    .Some(WarcRecordRef {
+        record_start: rec_start,
+        body_start,
+        content_length,
+        record_end: next_pos,
+        headers_start_rel: (headers_start - rec_start).to_u32(),
+        headers_end_rel: (headers_end - rec_start).to_u32(),
+        header_count,
+        version_len: (ver_end - ver_start).to_u16(),
+        flags,
+        version_kind,
+        record_type,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Owned WarcRecord & convenience parsers
+// ---------------------------------------------------------------------------
+
+/// Owned header key/value entry preserving header order and multi-value headers
+/// (such as repeated `WARC-Concurrent-To`).
+@derive(Eq, Show)
+pub struct WarcHeaderEntry {
+    pub header: WarcHeader
+    pub value: str
+}
+
+/// Owned representation of a WARC record with all headers and payload bytes.
+@derive(Eq, Show)
+pub struct WarcRecord {
+    pub version: WarcVersion
+    pub warc_type: RecordType
+    pub record_id: str
+    pub date: str
+    pub headers: Vec<WarcHeaderEntry>
+    pub body: Vec<u8>
+}
+
+/// Converts a zero-copy `WarcRecordRef` into an owned `WarcRecord` in a single header pass.
+pub fn WarcRecordRef.to_owned(r: WarcRecordRef, data: [u8]) -> WarcRecord fails { WarcError } {
+    let version: WarcVersion = WarcVersion.parse_bytes(r.version_bytes(data))?
+    let warc_type: RecordType = .Unknown("")
+    let record_id: str = ""
+    let date: str = ""
+
+    let entries: Vec<WarcHeaderEntry> = Vec.with_capacity<WarcHeaderEntry>(r.header_count.to_u64())
+    let hit: HeaderIter = r.headers()
+    loop {
+        match hit.next(data)? {
+            .Some(href) => {
+                let hdr: WarcHeader = if href.kind is .Unknown {
+                    let raw_name: str = href.name_str(data)?
+                    .Unknown(move raw_name)
+                } else {
+                    WarcHeader.from_kind_and_name(href.kind, "")
+                }
+                let val: str = href.value_str(data)?
+                match href.kind {
+                    .WarcType => warc_type = RecordType.parse(val),
+                    .RecordId => record_id = val.clone(),
+                    .Date => date = val.clone(),
+                    _ => (),
+                }
+                entries.push(WarcHeaderEntry { header: move hdr, value: move val })
+            },
+            .None => break,
+        }
+    }
+
+    let body_slice: [u8] = r.body_slice(data)
+    let body_vec: Vec<u8> = body_slice.to_vec()
+    WarcRecord {
+        version: move version,
+        warc_type: move warc_type,
+        record_id: move record_id,
+        date: move date,
+        headers: move entries,
+        body: move body_vec,
+    }
+}
+
+/// Returns the exact payload length in bytes.
+pub fn WarcRecord.content_length(r: WarcRecord) -> u64 {
+    r.body.len()
+}
+
+/// Borrows the payload bytes.
+pub fn WarcRecord.body_bytes(r: WarcRecord) -> [u8] {
+    r.body.view_of()
+}
+
+/// Looks up the first header value matching `kind`.
+pub fn WarcRecord.header(r: WarcRecord, kind: HeaderKind) -> Option<view str> {
+    let i: u64 = 0u64
+    let n: u64 = r.headers.len()
+    while i < n {
+        if r.headers[i].header.kind() == kind {
+            return .Some(r.headers[i].value)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Returns all header values matching `kind` (useful for multi-value `WARC-Concurrent-To`).
+pub fn WarcRecord.headers_all(r: WarcRecord, kind: HeaderKind) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    let n: u64 = r.headers.len()
+    while i < n {
+        if r.headers[i].header.kind() == kind {
+            out.push(r.headers[i].value.clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Returns the `WARC-Target-URI` value if present.
+pub fn WarcRecord.target_uri(r: WarcRecord) -> Option<view str> {
+    r.header(.TargetUri)
+}
+
+/// Returns the `Content-Type` value if present.
+pub fn WarcRecord.content_type(r: WarcRecord) -> Option<view str> {
+    r.header(.ContentType)
+}
+
+/// Returns the `WARC-IP-Address` value if present.
+pub fn WarcRecord.ip_address(r: WarcRecord) -> Option<view str> {
+    r.header(.IpAddress)
+}
+
+/// Parses and returns `WARC-Block-Digest` if present.
+pub fn WarcRecord.block_digest(r: WarcRecord) -> Option<DigestValue> fails { WarcError } {
+    match r.header(.BlockDigest) {
+        .Some(v) => .Some(DigestValue.parse(v.to_owned())?),
+        .None => .None,
+    }
+}
+
+/// Parses and returns `WARC-Payload-Digest` if present.
+pub fn WarcRecord.payload_digest(r: WarcRecord) -> Option<DigestValue> fails { WarcError } {
+    match r.header(.PayloadDigest) {
+        .Some(v) => .Some(DigestValue.parse(v.to_owned())?),
+        .None => .None,
+    }
+}
+
+/// Parses and returns `WARC-Truncated` if present.
+pub fn WarcRecord.truncated_reason(r: WarcRecord) -> Option<TruncatedReason> {
+    match r.header(.Truncated) {
+        .Some(v) => .Some(TruncatedReason.parse(v.to_owned())),
+        .None => .None,
+    }
+}
+
+/// Parses a single zero-copy record from the start of `data`, returning `(record_ref, bytes_consumed)`.
+pub fn parse_record_ref(data: [u8]) -> (WarcRecordRef, u64) fails { WarcError } {
+    let it: WarcIter = WarcIter.new(data)
+    match it.next(data)? {
+        .Some(rec) => (rec, it.pos),
+        .None => fail WarcError.UnexpectedEof { offset: 0u64 },
+    }
+}
+
+/// Parses a single owned `WarcRecord` from the start of `data`.
+pub fn parse_record(data: [u8]) -> WarcRecord fails { WarcError } {
+    let pair: (WarcRecordRef, u64) = parse_record_ref(data)?
+    pair.0.to_owned(data)?
+}
+
+/// Parses all concatenated WARC records from `data` into a `Vec<WarcRecord>`.
+pub fn parse_all_records(data: [u8]) -> Vec<WarcRecord> fails { WarcError } {
+    let out: Vec<WarcRecord> = []
+    let it: WarcIter = WarcIter.new(data)
+    loop {
+        match it.next(data)? {
+            .Some(rec) => out.push(rec.to_owned(data)?),
+            .None => break,
+        }
+    }
+    out
+}

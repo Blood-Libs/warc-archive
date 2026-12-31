@@ -1,0 +1,327 @@
+/// Unit tests for HTTP payload splitting, `application/warc-fields` parsing,
+/// zero-allocation payload helpers, and strict ISO 28500:2009 / ISO 28500:2017 validation.
+namespace warc_archive
+
+priv fn vp_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn has_issue(issues: Vec<ValidationIssue>, kind: ValidationIssueKind) -> bool {
+    let i: u64 = 0u64
+    while i < issues.len() {
+        if issues[i].kind == kind { return true }
+        i += 1u64
+    }
+    false
+}
+
+test "http_response_payload_split_and_headers" {
+    let raw: str = "HTTP/1.1 200 OK\r\n"
+    raw.push("Date: Thu, 15 Oct 2026 12:00:01 GMT\r\n")
+    raw.push("Content-Type: text/html; charset=utf-8\r\n")
+    raw.push("X-Served-By: edge-01\r\n")
+    raw.push("\r\n")
+    raw.push("<!doctype html><html><body>OK</body></html>")
+
+    let b: [u8] = raw
+    let http: HttpPayloadRef = split_http_payload(b)?
+    assert http.is_response
+    assert http.status_code == 200u16
+    assert vp_bytes_eq(http.start_line_bytes(b), "HTTP/1.1 200 OK")
+    assert vp_bytes_eq(http.body_bytes(b), "<!doctype html><html><body>OK</body></html>")
+
+    let .Some(ct) = find_http_header(b, http, "content-type") else { assert false; return }
+    assert vp_bytes_eq(ct.slice(b), "text/html; charset=utf-8")
+    let .Some(srv) = find_http_header(b, http, "X-SERVED-BY") else { assert false; return }
+    assert vp_bytes_eq(srv.slice(b), "edge-01")
+    assert find_http_header(b, http, "X-Missing").is_none()
+
+    let count: u64 = 0u64
+    let hit: HttpHeaderIter = http.headers()
+    loop {
+        match hit.next(b) {
+            .Some(_) => count += 1u64,
+            .None => break,
+        }
+    }
+    assert count == 3u64
+}
+
+test "http_request_payload_split_and_lf_fallback" {
+    let req: str = "GET /articles/warc?v=1 HTTP/1.1\nHost: archive.example.org\nUser-Agent: BloodBot/0.1\n\n"
+    let b: [u8] = req
+    let http: HttpPayloadRef = split_http_payload(b)?
+    assert !http.is_response
+    assert http.status_code == 0u16
+    assert vp_bytes_eq(http.start_line_bytes(b), "GET /articles/warc?v=1 HTTP/1.1")
+    assert http.body_bytes(b).len() == 0u64
+    let .Some(host) = find_http_header(b, http, "host") else { assert false; return }
+    assert vp_bytes_eq(host.slice(b), "archive.example.org")
+
+    // Malformed HTTP without header/body separator
+    let bad: bool = try {
+        let _ = split_http_payload("HTTP/1.1 404 Not Found\r\nServer: x\r\n")?
+        false
+    } catch {
+        WarcError.MalformedHttpPayload { .. } => true,
+        _ => ?,
+    }
+    assert bad
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_http_and_warc_fields(http_raw: [u8], fields_raw: [u8]) -> u64 fails { WarcError } {
+    let http: HttpPayloadRef = split_http_payload(http_raw)?
+    let acc: u64 = http.status_code.to_u64() + http.body_bytes(http_raw).len()
+    let hit: HttpHeaderIter = http.headers()
+    loop {
+        match hit.next(http_raw) {
+            .Some(h) => acc += h.name_bytes(http_raw).len() + h.value_bytes(http_raw).len(),
+            .None => break,
+        }
+    }
+    let fit: WarcFieldsIter = WarcFieldsIter.new(fields_raw)
+    loop {
+        match fit.next(fields_raw)? {
+            .Some(f) => acc += f.name_bytes(fields_raw).len() + f.value_bytes(fields_raw).len(),
+            .None => break,
+        }
+    }
+    acc
+}
+
+test "zero_heap_allocs_budget_payload_helpers" {
+    let http_raw: str = "HTTP/1.1 301 Moved\r\nLocation: https://example.org/new\r\n\r\nMoved"
+    let fields_raw: str = "software: Heritrix/3.4\r\noperator: archivist\r\nrobots: classic\r\n"
+    let acc: u64 = zero_alloc_http_and_warc_fields(http_raw, fields_raw)?
+    assert acc > 301u64
+}
+
+test "application_warc_fields_parsing_and_errors" {
+    let raw: str = "software: warc_archive 0.1.0\r\n"
+    raw.push("ip: 203.0.113.10\r\n")
+    raw.push("\r\n")
+    raw.push("http-header-user-agent: Mozilla/5.0 (compatible; ArchiveBot)\r\n")
+    raw.push("outlink: https://example.org/docs:section-1\r\n")
+    raw.push("via: https://example.org/index.html")
+
+    let fields: Vec<WarcField> = parse_warc_fields(raw)?
+    assert fields.len() == 5u64
+    assert fields[0u64] == WarcField { name: "software", value: "warc_archive 0.1.0" }
+    assert fields[1u64] == WarcField { name: "ip", value: "203.0.113.10" }
+    assert fields[3u64] == WarcField { name: "outlink", value: "https://example.org/docs:section-1" }
+    assert fields[4u64] == WarcField { name: "via", value: "https://example.org/index.html" }
+
+    let bad: bool = try {
+        let _ = parse_warc_fields("line-without-colon\r\n")?
+        false
+    } catch {
+        WarcError.MalformedWarcField { .. } => true,
+        _ => ?,
+    }
+    assert bad
+}
+
+test "uri_urn_uuid_and_rfc3339_validators" {
+    assert is_valid_warc_uri("<urn:uuid:12345678-1234-4234-8234-123456789abc>")
+    assert is_valid_urn_uuid("<urn:uuid:12345678-1234-4234-8234-123456789abc>")
+    assert is_valid_urn_uuid("<URN:UUID:ABCDEF01-2345-4678-9ABC-DEF012345678>")
+    assert is_valid_warc_uri("<http://example.org/record/1>")
+    assert !is_valid_warc_uri("urn:uuid:12345678-1234-4234-8234-123456789abc")
+    assert !is_valid_warc_uri("<1bad:scheme>")
+    assert !is_valid_warc_uri("<urn:has space>")
+    assert !is_valid_urn_uuid("<urn:uuid:12345678-1234-4234-8234-123456789abg>")
+
+    // WARC 1.0 vs WARC 1.1 fractional seconds + leap years + timezone offsets
+    assert is_valid_warc_date("2024-02-29T23:59:59Z", .Warc1_0)
+    assert !is_valid_warc_date("2025-02-29T23:59:59Z", .Warc1_0)
+    assert !is_valid_warc_date("2026-10-15T12:00:00.123Z", .Warc1_0)
+    assert is_valid_warc_date("2026-10-15T12:00:00.123Z", .Warc1_1)
+    assert is_valid_warc_date("2026-10-15T12:00:00.123456789Z", .Warc1_1)
+    assert !is_valid_warc_date("2026-10-15T12:00:00+02:00", .Warc1_1)
+    assert is_valid_rfc3339("2026-10-15T12:00:00+02:00")
+    assert is_valid_rfc3339("2026-10-15T12:00:00-03:00")
+    assert !is_valid_rfc3339("2026-13-01T00:00:00Z")
+    assert !is_valid_rfc3339("2026-10-15T24:00:00Z")
+}
+
+test "iso28500_validation_valid_all_8_record_types" {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+
+    // 1. warcinfo
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.WarcInfo, "<urn:uuid:00000000-0000-4000-8000-000000000101>", "2026-10-15T10:00:00Z")
+            .filename("test.warc")
+            .content_type("application/warc-fields")
+            .body_str("software: warc_archive\r\n")
+            .build(),
+        mut out,
+    )?
+    // 2. request
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Request, "<urn:uuid:00000000-0000-4000-8000-000000000102>", "2026-10-15T10:00:01Z")
+            .target_uri("https://example.org/")
+            .content_type("application/http; msgtype=request")
+            .body_str("GET / HTTP/1.1\r\nHost: example.org\r\n\r\n")
+            .build(),
+        mut out,
+    )?
+    // 3. response
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Response, "<urn:uuid:00000000-0000-4000-8000-000000000103>", "2026-10-15T10:00:01.5Z")
+            .target_uri("https://example.org/")
+            .content_type("application/http; msgtype=response")
+            .body_str("HTTP/1.1 200 OK\r\n\r\nhi")
+            .build(),
+        mut out,
+    )?
+    // 4. resource
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Resource, "<urn:uuid:00000000-0000-4000-8000-000000000104>", "2026-10-15T10:00:02Z")
+            .target_uri("dns:example.org")
+            .content_type("text/dns")
+            .body_str("example.org. 300 IN A 93.184.216.34\r\n")
+            .build(),
+        mut out,
+    )?
+    // 5. metadata
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Metadata, "<urn:uuid:00000000-0000-4000-8000-000000000105>", "2026-10-15T10:00:03Z")
+            .concurrent_to("<urn:uuid:00000000-0000-4000-8000-000000000103>")
+            .content_type("application/warc-fields")
+            .body_str("fetchTimeMs: 42\r\n")
+            .build(),
+        mut out,
+    )?
+    // 6. revisit
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Revisit, "<urn:uuid:00000000-0000-4000-8000-000000000106>", "2026-10-15T10:00:04Z")
+            .target_uri("https://example.org/")
+            .profile(PROFILE_IDENTICAL_PAYLOAD_1_1)
+            .refers_to("<urn:uuid:00000000-0000-4000-8000-000000000103>")
+            .refers_to_target_uri("https://example.org/")
+            .refers_to_date("2026-10-15T10:00:01.5Z")
+            .payload_digest("sha1:UZY6V2427646525723")
+            .build(),
+        mut out,
+    )?
+    // 7. conversion
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Conversion, "<urn:uuid:00000000-0000-4000-8000-000000000107>", "2026-10-15T10:00:05Z")
+            .target_uri("https://example.org/")
+            .refers_to("<urn:uuid:00000000-0000-4000-8000-000000000103>")
+            .content_type("text/plain")
+            .body_str("Extracted text")
+            .build(),
+        mut out,
+    )?
+    // 8. continuation
+    write_record_into(
+        WarcRecordBuilder.warc1_1(.Continuation, "<urn:uuid:00000000-0000-4000-8000-000000000108>", "2026-10-15T10:00:06Z")
+            .target_uri("https://example.org/large.bin")
+            .segment_origin_id("<urn:uuid:00000000-0000-4000-8000-000000000103>")
+            .segment_number(2u64)
+            .segment_total_length(1024u64)
+            .content_type("application/octet-stream")
+            .body_str("tail")
+            .build(),
+        mut out,
+    )?
+
+    let data: [u8] = out.view_of()
+    let it: WarcIter = WarcIter.new(data)
+    let count: u64 = 0u64
+    loop {
+        match it.next(data)? {
+            .Some(rec) => {
+                let issues: Vec<ValidationIssue> = validate_record(data, rec)
+                assert issues.is_empty()
+                validate_record_strict(data, rec)?
+                count += 1u64
+            },
+            .None => break,
+        }
+    }
+    assert count == 8u64
+}
+
+test "iso28500_validation_catches_spec_violations" {
+    // warcinfo with prohibited WARC-Target-URI and WARC-Warcinfo-ID
+    let bad_info: Vec<u8> = write_record(
+        WarcRecordBuilder.warc1_0(.WarcInfo, "bad-id-no-brackets", "2026-10-15T10:00:00.5Z")
+            .target_uri("https://example.org/")
+            .warcinfo_id("<urn:uuid:00000000-0000-4000-8000-000000000001>")
+            .build(),
+    )?
+    let p1: (WarcRecordRef, u64) = parse_record_ref(bad_info.view_of())?
+    let iss1: Vec<ValidationIssue> = validate_record(bad_info.view_of(), p1.0)
+    assert has_issue(iss1, .InvalidRecordIdUri)
+    assert has_issue(iss1, .InvalidDateFormat)
+    assert has_issue(iss1, .ProhibitedTargetUri)
+    assert has_issue(iss1, .ProhibitedWarcinfoId)
+
+    // revisit missing WARC-Profile and WARC-Target-URI, plus WARC 1.1 header in WARC 1.0
+    let bad_revisit: Vec<u8> = write_record(
+        WarcRecordBuilder.warc1_0(.Revisit, "<urn:uuid:00000000-0000-4000-8000-000000000201>", "2026-10-15T10:00:00Z")
+            .refers_to_target_uri("https://example.org/")
+            .refers_to_date("not-a-date")
+            .block_digest("broken-digest")
+            .build(),
+    )?
+    let p2: (WarcRecordRef, u64) = parse_record_ref(bad_revisit.view_of())?
+    let iss2: Vec<ValidationIssue> = validate_record(bad_revisit.view_of(), p2.0)
+    assert has_issue(iss2, .MissingTargetUri)
+    assert has_issue(iss2, .MissingRevisitProfile)
+    assert has_issue(iss2, .InvalidBlockDigest)
+    assert has_issue(iss2, .Warc1_1HeaderInWarc1_0)
+    assert has_issue(iss2, .InvalidRefersToDate)
+
+    // continuation with segment_number == 1 and missing segment_origin_id
+    let bad_cont: Vec<u8> = write_record(
+        WarcRecordBuilder.warc1_1(.Continuation, "<urn:uuid:00000000-0000-4000-8000-000000000202>", "2026-10-15T10:00:00Z")
+            .target_uri("https://example.org/big")
+            .segment_number(1u64)
+            .filename("illegal-on-continuation.warc")
+            .build(),
+    )?
+    let p3: (WarcRecordRef, u64) = parse_record_ref(bad_cont.view_of())?
+    let iss3: Vec<ValidationIssue> = validate_record(bad_cont.view_of(), p3.0)
+    assert has_issue(iss3, .MissingSegmentOriginId)
+    assert has_issue(iss3, .InvalidSegmentNumber)
+    assert has_issue(iss3, .ProhibitedFilename)
+
+    let strict_failed: bool = try {
+        validate_record_strict(bad_cont.view_of(), p3.0)?
+        false
+    } catch {
+        WarcError.ValidationFailed { .. } => true,
+        _ => ?,
+    }
+    assert strict_failed
+}
+
+test "iso28500_validation_missing_mandatory_headers_and_prohibited_combos" {
+    // Missing WARC-Record-ID, WARC-Date, WARC-Type
+    let bare: str = "WARC/1.1\r\nContent-Length: 3\r\n\r\nabc\r\n\r\n"
+    let p: (WarcRecordRef, u64) = parse_record_ref(bare)?
+    let issues: Vec<ValidationIssue> = validate_record(bare, p.0)
+    assert has_issue(issues, .MissingRecordId)
+    assert has_issue(issues, .MissingDate)
+    assert has_issue(issues, .MissingWarcType)
+    assert has_issue(issues, .MissingContentTypeForBody)
+
+    // Unsupported version + unknown record type + prohibited WARC-Profile on resource
+    let bad2: str = "WARC/0.18\r\nWARC-Type: custom\r\nWARC-Record-ID: <urn:uuid:77777777-7777-4777-8777-777777777777>\r\nWARC-Date: 2026-10-15T10:00:00Z\r\nWARC-Profile: http://example.org/p\r\nWARC-Segment-Total-Length: nope\r\nContent-Length: 0\r\n\r\n\r\n\r\n"
+    let p2: (WarcRecordRef, u64) = parse_record_ref(bad2)?
+    let iss2: Vec<ValidationIssue> = validate_record(bad2, p2.0)
+    assert has_issue(iss2, .UnsupportedVersion)
+    assert has_issue(iss2, .UnknownRecordType)
+    assert has_issue(iss2, .ProhibitedProfile)
+    assert has_issue(iss2, .InvalidSegmentTotalLength)
+}

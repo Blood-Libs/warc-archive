@@ -1,0 +1,325 @@
+/// Canonical ISO 28500 WARC 1.0 & 1.1 record builder and serializer.
+///
+/// Always emits CRLF (`\r\n`) line endings, computes exact `Content-Length`
+/// from the payload length, defends against CR/LF header injection, and appends
+/// the mandatory `\r\n\r\n` record terminator for byte-exact round-trip fidelity.
+namespace warc_archive
+
+/// Fluent builder for constructing canonical `WarcRecord` values.
+pub struct WarcRecordBuilder {
+    pub version: WarcVersion
+    pub warc_type: RecordType
+    pub record_id: str
+    pub date: str
+    pub headers: Vec<WarcHeaderEntry>
+    pub body: Vec<u8>
+}
+
+/// Starts a new WARC 1.1 record builder with the mandatory `WARC-Type`, `WARC-Record-ID`, and `WARC-Date`.
+pub fn WarcRecordBuilder.new(warc_type: RecordType, record_id: str, date: str) -> WarcRecordBuilder {
+    WarcRecordBuilder {
+        version: .Warc1_1,
+        warc_type: warc_type.clone(),
+        record_id: record_id.clone(),
+        date: date.clone(),
+        headers: [],
+        body: [],
+    }
+}
+
+/// Starts a new WARC 1.0 record builder.
+pub fn WarcRecordBuilder.warc1_0(warc_type: RecordType, record_id: str, date: str) -> WarcRecordBuilder {
+    WarcRecordBuilder {
+        version: .Warc1_0,
+        warc_type: warc_type.clone(),
+        record_id: record_id.clone(),
+        date: date.clone(),
+        headers: [],
+        body: [],
+    }
+}
+
+/// Starts a new WARC 1.1 record builder.
+pub fn WarcRecordBuilder.warc1_1(warc_type: RecordType, record_id: str, date: str) -> WarcRecordBuilder {
+    WarcRecordBuilder.new(warc_type, record_id, date)
+}
+
+/// Sets the WARC protocol version.
+pub fn WarcRecordBuilder.version(move b: WarcRecordBuilder, version: WarcVersion) -> WarcRecordBuilder {
+    WarcRecordBuilder { version: version.clone(), ..move b }
+}
+
+/// Appends an arbitrary header entry to the record under construction.
+pub fn WarcRecordBuilder.header(move b: WarcRecordBuilder, header: WarcHeader, value: str) -> WarcRecordBuilder {
+    let out: WarcRecordBuilder = move b
+    out.headers.push(WarcHeaderEntry { header: header.clone(), value: value.clone() })
+    out
+}
+
+/// Sets `WARC-Target-URI`.
+pub fn WarcRecordBuilder.target_uri(move b: WarcRecordBuilder, uri: str) -> WarcRecordBuilder {
+    (move b).header(.TargetUri, uri)
+}
+
+/// Sets `Content-Type`.
+pub fn WarcRecordBuilder.content_type(move b: WarcRecordBuilder, ct: str) -> WarcRecordBuilder {
+    (move b).header(.ContentType, ct)
+}
+
+/// Sets `WARC-Block-Digest`.
+pub fn WarcRecordBuilder.block_digest(move b: WarcRecordBuilder, digest: str) -> WarcRecordBuilder {
+    (move b).header(.BlockDigest, digest)
+}
+
+/// Sets `WARC-Payload-Digest`.
+pub fn WarcRecordBuilder.payload_digest(move b: WarcRecordBuilder, digest: str) -> WarcRecordBuilder {
+    (move b).header(.PayloadDigest, digest)
+}
+
+/// Sets `WARC-IP-Address`.
+pub fn WarcRecordBuilder.ip_address(move b: WarcRecordBuilder, ip: str) -> WarcRecordBuilder {
+    (move b).header(.IpAddress, ip)
+}
+
+/// Sets `WARC-Warcinfo-ID`.
+pub fn WarcRecordBuilder.warcinfo_id(move b: WarcRecordBuilder, id: str) -> WarcRecordBuilder {
+    (move b).header(.WarcinfoId, id)
+}
+
+/// Appends a `WARC-Concurrent-To` header (may be called multiple times).
+pub fn WarcRecordBuilder.concurrent_to(move b: WarcRecordBuilder, id: str) -> WarcRecordBuilder {
+    (move b).header(.ConcurrentTo, id)
+}
+
+/// Sets `WARC-Refers-To`.
+pub fn WarcRecordBuilder.refers_to(move b: WarcRecordBuilder, id: str) -> WarcRecordBuilder {
+    (move b).header(.RefersTo, id)
+}
+
+/// Sets `WARC-Refers-To-Target-URI` (WARC 1.1).
+pub fn WarcRecordBuilder.refers_to_target_uri(move b: WarcRecordBuilder, uri: str) -> WarcRecordBuilder {
+    (move b).header(.RefersToTargetUri, uri)
+}
+
+/// Sets `WARC-Refers-To-Date` (WARC 1.1).
+pub fn WarcRecordBuilder.refers_to_date(move b: WarcRecordBuilder, date: str) -> WarcRecordBuilder {
+    (move b).header(.RefersToDate, date)
+}
+
+/// Sets `WARC-Filename` (valid on `warcinfo` records).
+pub fn WarcRecordBuilder.filename(move b: WarcRecordBuilder, name: str) -> WarcRecordBuilder {
+    (move b).header(.Filename, name)
+}
+
+/// Sets `WARC-Profile` (mandatory on `revisit` records).
+pub fn WarcRecordBuilder.profile(move b: WarcRecordBuilder, profile: str) -> WarcRecordBuilder {
+    (move b).header(.Profile, profile)
+}
+
+/// Sets `WARC-Truncated`.
+pub fn WarcRecordBuilder.truncated(move b: WarcRecordBuilder, reason: TruncatedReason) -> WarcRecordBuilder {
+    (move b).header(.Truncated, reason.as_str())
+}
+
+/// Sets `WARC-Identified-Payload-Type`.
+pub fn WarcRecordBuilder.identified_payload_type(move b: WarcRecordBuilder, media_type: str) -> WarcRecordBuilder {
+    (move b).header(.IdentifiedPayloadType, media_type)
+}
+
+/// Sets `WARC-Segment-Origin-ID`.
+pub fn WarcRecordBuilder.segment_origin_id(move b: WarcRecordBuilder, id: str) -> WarcRecordBuilder {
+    (move b).header(.SegmentOriginId, id)
+}
+
+/// Sets `WARC-Segment-Number`.
+pub fn WarcRecordBuilder.segment_number(move b: WarcRecordBuilder, num: u64) -> WarcRecordBuilder {
+    let s: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
+    s.push_u64(num)
+    (move b).header(.SegmentNumber, s.into_str() ?? "0")
+}
+
+/// Sets `WARC-Segment-Total-Length`.
+pub fn WarcRecordBuilder.segment_total_length(move b: WarcRecordBuilder, total: u64) -> WarcRecordBuilder {
+    let s: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
+    s.push_u64(total)
+    (move b).header(.SegmentTotalLength, s.into_str() ?? "0")
+}
+
+/// Sets the payload bytes from a `Vec<u8>`.
+pub fn WarcRecordBuilder.body(move b: WarcRecordBuilder, body: Vec<u8>) -> WarcRecordBuilder {
+    WarcRecordBuilder { body: body.clone(), ..move b }
+}
+
+/// Sets the payload bytes from a UTF-8 string.
+pub fn WarcRecordBuilder.body_str(move b: WarcRecordBuilder, text: str) -> WarcRecordBuilder {
+    WarcRecordBuilder { body: std.bytes.of_str(text), ..move b }
+}
+
+/// Finalizes the builder into an owned `WarcRecord`, including canonical core headers.
+pub fn WarcRecordBuilder.build(move b: WarcRecordBuilder) -> WarcRecord {
+    let WarcRecordBuilder { version, warc_type, record_id, date, headers, body } = move b
+    let all_headers: Vec<WarcHeaderEntry> = Vec.with_capacity<WarcHeaderEntry>(headers.len() + 4u64)
+    all_headers.push(WarcHeaderEntry { header: .WarcType, value: warc_type.as_str() })
+    all_headers.push(WarcHeaderEntry { header: .RecordId, value: record_id.clone() })
+    all_headers.push(WarcHeaderEntry { header: .Date, value: date.clone() })
+    let i: u64 = 0u64
+    while i < headers.len() {
+        let k: HeaderKind = headers[i].header.kind()
+        if !(k is .WarcType | .RecordId | .Date | .ContentLength) {
+            all_headers.push(WarcHeaderEntry {
+                header: headers[i].header.clone(),
+                value: headers[i].value.clone(),
+            })
+        }
+        i += 1u64
+    }
+    let len_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
+    len_buf.push_u64(body.len())
+    all_headers.push(WarcHeaderEntry { header: .ContentLength, value: len_buf.into_str() ?? "0" })
+    WarcRecord {
+        version: move version,
+        warc_type: move warc_type,
+        record_id: move record_id,
+        date: move date,
+        headers: move all_headers,
+        body: move body,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Header validation helpers for writer (anti-CRLF-injection)
+// ---------------------------------------------------------------------------
+
+priv fn check_version_bytes(s: str) fails { WarcError } {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        fail WarcError.InvalidHeaderByte { offset: 0u64, byte: 0u8 }
+    }
+    let i: u64 = 0u64
+    while i < b.len() {
+        let ch: u8 = b[i]
+        if ch <= 32u8 || ch >= 127u8 {
+            fail WarcError.InvalidHeaderByte { offset: i, byte: ch }
+        }
+        i += 1u64
+    }
+}
+
+priv fn check_header_name_bytes(s: str) fails { WarcError } {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        fail WarcError.InvalidHeaderByte { offset: 0u64, byte: 0u8 }
+    }
+    let i: u64 = 0u64
+    while i < b.len() {
+        let ch: u8 = b[i]
+        if !is_header_token_byte(ch) {
+            fail WarcError.InvalidHeaderByte { offset: i, byte: ch }
+        }
+        i += 1u64
+    }
+}
+
+priv fn check_header_value_bytes(s: str) fails { WarcError } {
+    let b: [u8] = s
+    let i: u64 = 0u64
+    while i < b.len() {
+        let ch: u8 = b[i]
+        if ch == 13u8 || ch == 10u8 || ch == 0u8 {
+            fail WarcError.InvalidHeaderByte { offset: i, byte: ch }
+        }
+        i += 1u64
+    }
+}
+
+priv fn push_header_line(mut out: std.bytes.Bytes, name: str, value: str) fails { WarcError } {
+    check_header_name_bytes(name)?
+    check_header_value_bytes(value)?
+    out.push_str(name)
+    out.push_byte(58u8)
+    out.push_byte(32u8)
+    out.push_str(value)
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+}
+
+/// Serializes one `WarcRecord` in canonical ISO 28500 wire format into `out`,
+/// always emitting exact `Content-Length` from `rec.body.len()` and trailing `\r\n\r\n`.
+pub fn write_record_into(rec: WarcRecord, mut out: std.bytes.Bytes) fails { WarcError } {
+    let ver_str: str = rec.version.as_str()
+    check_version_bytes(ver_str)?
+
+    // Version line: WARC/<ver>\r\n
+    out.push_str("WARC/")
+    out.push_str(ver_str)
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+
+    // Mandatory core headers
+    push_header_line(mut out, "WARC-Type", rec.warc_type.as_str())?
+    push_header_line(mut out, "WARC-Record-ID", rec.record_id)?
+    push_header_line(mut out, "WARC-Date", rec.date)?
+
+    // Extra headers (excluding duplicates of the 4 managed core headers)
+    let i: u64 = 0u64
+    let n: u64 = rec.headers.len()
+    while i < n {
+        let k: HeaderKind = rec.headers[i].header.kind()
+        if !(k is .WarcType | .RecordId | .Date | .ContentLength) {
+            let hname: str = rec.headers[i].header.canonical_name()
+            push_header_line(mut out, hname, rec.headers[i].value)?
+        }
+        i += 1u64
+    }
+
+    // Exact Content-Length computed automatically from body bytes
+    out.push_str("Content-Length: ")
+    out.push_u64(rec.body.len())
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+
+    // Blank separator line
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+
+    // Payload block + mandatory \r\n\r\n record terminator
+    out.push_bytes(rec.body.view_of())
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+}
+
+/// Serializes one `WarcRecord` into a freshly allocated `Vec<u8>`.
+pub fn write_record(rec: WarcRecord) -> Vec<u8> fails { WarcError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64 + rec.body.len())
+    write_record_into(rec, mut out)?
+    out.into_vec()
+}
+
+/// Serializes a slice of `WarcRecord` values concatenated into `out`.
+pub fn write_records_into(recs: [WarcRecord], mut out: std.bytes.Bytes) fails { WarcError } {
+    let i: u64 = 0u64
+    let n: u64 = recs.len()
+    while i < n {
+        write_record_into(recs[i], mut out)?
+        i += 1u64
+    }
+}
+
+/// Re-serializes a zero-copy `WarcRecordRef` directly from its backing slice into `out`
+/// with canonical CRLF framing and exact `Content-Length`.
+pub fn write_record_ref_into(data: [u8], rec: WarcRecordRef, mut out: std.bytes.Bytes) {
+    out.push_str("WARC/")
+    out.push_bytes(rec.version_bytes(data))
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+    out.push_bytes(rec.headers_range().slice(data))
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+    out.push_bytes(rec.body_slice(data))
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+}

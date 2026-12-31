@@ -1,0 +1,113 @@
+/// Error and validation diagnostics for ISO 28500 WARC 1.0 & 1.1 parsing,
+/// validation, payload inspection, and serialization.
+///
+/// All error values are `@derive(Copy, Eq, Show)` so zero-allocation iterators
+/// and `@budget(max_heap_allocs: 0)` proofs stay allocation-free even on errors.
+namespace warc_archive
+
+/// All recoverable failure modes across WARC parsing, payload splitting,
+/// strict validation, and canonical record writing.
+@derive(Copy, Eq, Show)
+pub enum WarcError {
+    /// Input ended before the expected bytes or terminator were available.
+    UnexpectedEof { pub offset: u64 }
+    /// Version line did not start with `WARC/` or lacked a valid version token / line ending.
+    InvalidVersionLine { pub offset: u64 }
+    /// Expected CRLF (`\r\n`) line ending in strict ISO 28500 mode.
+    ExpectedCrlf { pub offset: u64 }
+    /// Header line was malformed (missing `:`, empty name, illegal token byte, or leading fold).
+    MalformedHeader { pub offset: u64 }
+    /// Header block exceeded configured `max_headers` or `max_header_bytes` limit.
+    HeaderLimitExceeded { pub offset: u64 }
+    /// Required `Content-Length` header was missing from the record header block.
+    MissingContentLength { pub offset: u64 }
+    /// `Content-Length` value was not a valid non-negative base-10 `u64`.
+    InvalidContentLength { pub offset: u64 }
+    /// Record payload exceeded available bytes in input buffer.
+    TruncatedBody { pub offset: u64, pub expected: u64, pub available: u64 }
+    /// Missing mandatory `\r\n\r\n` four-byte record separator after the payload block.
+    InvalidRecordTerminator { pub offset: u64 }
+    /// Header name, version, or UTF-8 field contained invalid UTF-8 bytes.
+    InvalidUtf8 { pub offset: u64 }
+    /// Digest header value did not follow `<algorithm>:<encoded-digest>` syntax.
+    InvalidDigest { pub offset: u64 }
+    /// HTTP payload block had no valid start line or header/body separator (`\r\n\r\n` or `\n\n`).
+    MalformedHttpPayload { pub offset: u64 }
+    /// `application/warc-fields` line was malformed (missing `:` or empty field name).
+    MalformedWarcField { pub offset: u64 }
+    /// Attempted to write an invalid version, header name, or CR/LF byte into header output.
+    InvalidHeaderByte { pub offset: u64, pub byte: u8 }
+    /// Strict ISO 28500 validation failed on the given issue kind.
+    ValidationFailed { pub issue: ValidationIssueKind }
+}
+
+/// Specific ISO 28500:2009 (WARC 1.0) & ISO 28500:2017 (WARC 1.1) validation violation kinds.
+@derive(Copy, Eq, Show)
+pub enum ValidationIssueKind {
+    /// WARC version was neither `1.0` nor `1.1`.
+    UnsupportedVersion
+    /// Missing mandatory `WARC-Record-ID` header.
+    MissingRecordId
+    /// Missing mandatory `Content-Length` header.
+    MissingContentLength
+    /// Missing mandatory `WARC-Date` header.
+    MissingDate
+    /// Missing mandatory `WARC-Type` header.
+    MissingWarcType
+    /// `WARC-Record-ID` did not match `<scheme:...>` URI syntax.
+    InvalidRecordIdUri
+    /// `WARC-Date` did not match ISO 8601 / RFC 3339 format for this WARC version.
+    InvalidDateFormat
+    /// `WARC-Type` value was empty or unrecognized.
+    UnknownRecordType
+    /// `WARC-Target-URI` is required for this record type.
+    MissingTargetUri
+    /// `WARC-Target-URI` is prohibited on `warcinfo` records.
+    ProhibitedTargetUri
+    /// `WARC-Profile` is required on `revisit` records.
+    MissingRevisitProfile
+    /// `WARC-Profile` is only permitted on `revisit` records.
+    ProhibitedProfile
+    /// `WARC-Warcinfo-ID` is prohibited on `warcinfo` records.
+    ProhibitedWarcinfoId
+    /// `WARC-Filename` is only permitted on `warcinfo` records.
+    ProhibitedFilename
+    /// `WARC-Segment-Origin-ID` is required on `continuation` records.
+    MissingSegmentOriginId
+    /// `WARC-Segment-Origin-ID` is only permitted on `continuation` records.
+    ProhibitedSegmentOriginId
+    /// `WARC-Segment-Number` is required on `continuation` records (and must be `>= 2`).
+    InvalidSegmentNumber
+    /// `WARC-Segment-Total-Length` is only permitted on `continuation` records (and must be valid `u64`).
+    InvalidSegmentTotalLength
+    /// `WARC-Block-Digest` did not follow `<algorithm>:<digest>` syntax.
+    InvalidBlockDigest
+    /// `WARC-Payload-Digest` did not follow `<algorithm>:<digest>` syntax.
+    InvalidPayloadDigest
+    /// `WARC-Truncated` was not one of the standard reasons (`length`, `time`, `disconnect`, `unspecified`).
+    InvalidTruncatedReason
+    /// `WARC-Refers-To-Target-URI` or `WARC-Refers-To-Date` is WARC 1.1 only (`revisit`).
+    Warc1_1HeaderInWarc1_0
+    /// `WARC-Refers-To-Date` did not match ISO 8601 / RFC 3339 format.
+    InvalidRefersToDate
+    /// `WARC-Warcinfo-ID`, `WARC-Concurrent-To`, `WARC-Refers-To`, or `WARC-Segment-Origin-ID` was not `<uri>`.
+    InvalidReferenceUri
+    /// `Content-Type` is expected whenever `Content-Length > 0`.
+    MissingContentTypeForBody
+}
+
+/// Severity level for an ISO 28500 validation finding.
+@derive(Copy, Eq, Show)
+pub enum ValidationSeverity {
+    /// Hard ISO 28500 MUST / SHALL NOT violation.
+    Error
+    /// ISO 28500 SHOULD / recommendation notice.
+    Warning
+}
+
+/// One diagnostic entry produced by `validate_record`.
+@derive(Copy, Eq, Show)
+pub struct ValidationIssue {
+    pub severity: ValidationSeverity
+    pub kind: ValidationIssueKind
+}

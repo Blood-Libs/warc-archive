@@ -1,0 +1,688 @@
+/// Unit tests for WARC 1.0 & 1.1 types, all 30+ case-insensitive headers,
+/// zero-copy streaming parser (`WarcIter`, `WarcRecordRef`, `HeaderIter`),
+/// `@budget(max_heap_allocs: 0)` proofs, folded headers, binary payloads, and writer round-trip.
+namespace warc_archive
+
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn build_sample_stream() -> Vec<u8> fails { WarcError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2048u64)
+
+    let r0: WarcRecord = WarcRecordBuilder.warc1_0(
+        .WarcInfo,
+        "<urn:uuid:00000000-0000-4000-8000-000000000001>",
+        "2026-10-15T12:00:00Z",
+    )
+        .filename("crawl-2026-00001.warc")
+        .content_type("application/warc-fields")
+        .body_str("software: warc_archive/0.1.0\r\nformat: WARC File Format 1.0\r\n")
+        .build()
+    write_record_into(r0, mut out)?
+
+    let r1: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Response,
+        "<urn:uuid:00000000-0000-4000-8000-000000000002>",
+        "2026-10-15T12:00:01.250Z",
+    )
+        .warcinfo_id("<urn:uuid:00000000-0000-4000-8000-000000000001>")
+        .target_uri("https://example.org/index.html")
+        .ip_address("93.184.216.34")
+        .block_digest("sha1:UZY6V242764652572377777777777777")
+        .payload_digest("sha256:abcdef0123456789abcdef0123456789")
+        .identified_payload_type("text/html")
+        .content_type("application/http; msgtype=response")
+        .truncated(.Length)
+        .body_str("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Hello</h1>")
+        .build()
+    write_record_into(r1, mut out)?
+
+    out.into_vec()
+}
+
+test "warc_versions_and_all_8_record_types" {
+    assert WarcVersion.parse("1.0") == .Warc1_0
+    assert WarcVersion.parse("WARC/1.1") == .Warc1_1
+    assert WarcVersion.parse("2.0-beta") == .Other("2.0-beta")
+    assert WarcVersion.Warc1_0.is_standard()
+    assert WarcVersion.Warc1_1.is_standard()
+    assert !WarcVersion.Other("0.18").is_standard()
+
+    let names: [str; 9] = [
+        "WARCINFO",
+        "Response",
+        "resource",
+        "REQUEST",
+        "MeTaDaTa",
+        "revisit",
+        "CONVERSION",
+        "Continuation",
+        "custom-type",
+    ]
+    let kinds: [RecordTypeKind; 9] = [
+        .WarcInfo,
+        .Response,
+        .Resource,
+        .Request,
+        .Metadata,
+        .Revisit,
+        .Conversion,
+        .Continuation,
+        .Unknown,
+    ]
+    let i: u64 = 0u64
+    while i < 9u64 {
+        let rt: RecordType = RecordType.parse(names[i])
+        assert rt.kind() == kinds[i]
+        if i < 8u64 {
+            assert rt.kind().to_u8() == (i + 1u64).to_u8()
+            assert RecordType.parse(rt.as_str()).kind() == kinds[i]
+        } else {
+            assert rt == .Unknown("custom-type")
+            assert rt.kind().to_u8() == 0u8
+        }
+        i += 1u64
+    }
+}
+
+test "all_30_official_and_standard_headers_case_insensitive" {
+    let inputs: [str; 31] = [
+        "warc-record-id",
+        "CONTENT-LENGTH",
+        "Warc-Date",
+        "warc-type",
+        "Content-Type",
+        "WARC-CONCURRENT-TO",
+        "warc-block-digest",
+        "WARC-Payload-Digest",
+        "warc-ip-address",
+        "WARC-Refers-To",
+        "warc-refers-to-target-uri",
+        "WARC-REFERS-TO-DATE",
+        "warc-target-uri",
+        "WARC-Truncated",
+        "warc-warcinfo-id",
+        "WARC-FILENAME",
+        "warc-profile",
+        "WARC-Identified-Payload-Type",
+        "warc-segment-origin-id",
+        "WARC-Segment-Number",
+        "warc-segment-total-length",
+        "WARC-Protocol",
+        "warc-cipher-suite",
+        "WARC-Source-URI",
+        "warc-creation-date",
+        "WARC-Compression",
+        "warc-record-size",
+        "WARC-Page-ID",
+        "warc-resource-type",
+        "WARC-JSON-Metadata",
+        "X-Custom-Archive-Tag",
+    ]
+    let expected: [HeaderKind; 31] = [
+        .RecordId,
+        .ContentLength,
+        .Date,
+        .WarcType,
+        .ContentType,
+        .ConcurrentTo,
+        .BlockDigest,
+        .PayloadDigest,
+        .IpAddress,
+        .RefersTo,
+        .RefersToTargetUri,
+        .RefersToDate,
+        .TargetUri,
+        .Truncated,
+        .WarcinfoId,
+        .Filename,
+        .Profile,
+        .IdentifiedPayloadType,
+        .SegmentOriginId,
+        .SegmentNumber,
+        .SegmentTotalLength,
+        .Protocol,
+        .CipherSuite,
+        .SourceUri,
+        .CreationDate,
+        .Compression,
+        .RecordSize,
+        .PageId,
+        .ResourceType,
+        .WarcJsonMetadata,
+        .Unknown,
+    ]
+    let i: u64 = 0u64
+    while i < 31u64 {
+        let s: str = inputs[i]
+        let b: [u8] = s
+        let k: HeaderKind = parse_header_kind(b, 0u64, b.len())
+        assert k == expected[i]
+        let owned: WarcHeader = WarcHeader.parse(s)
+        assert owned.kind() == expected[i]
+        if i < 21u64 {
+            assert k.is_iso28500()
+        } else {
+            assert !k.is_iso28500()
+        }
+        if i < 30u64 {
+            let canon: str = k.canonical_name()
+            let cb: [u8] = canon
+            assert parse_header_kind(cb, 0u64, cb.len()) == expected[i]
+            let low: str = k.lower_name()
+            let lb: [u8] = low
+            assert parse_header_kind(lb, 0u64, lb.len()) == expected[i]
+        } else {
+            assert owned == .Unknown("X-Custom-Archive-Tag")
+            assert owned.canonical_name() == "X-Custom-Archive-Tag"
+        }
+        i += 1u64
+    }
+    assert HeaderKind.RefersToTargetUri.is_warc_1_1_only()
+    assert HeaderKind.RefersToDate.is_warc_1_1_only()
+    assert !HeaderKind.TargetUri.is_warc_1_1_only()
+}
+
+test "truncated_reason_and_digest_value" {
+    assert TruncatedReason.parse("LENGTH") == .Length
+    assert TruncatedReason.parse("Time") == .Time
+    assert TruncatedReason.parse("disconnect") == .Disconnect
+    assert TruncatedReason.parse("UNSPECIFIED") == .Unspecified
+    assert TruncatedReason.parse("quota") == .Other("quota")
+    assert TruncatedReason.Disconnect.as_str() == "disconnect"
+
+    let d: DigestValue = DigestValue.parse("sha1:UZY6V2427646525723")?
+    assert d.algorithm == "sha1"
+    assert d.encoded_digest == "UZY6V2427646525723"
+    assert d.to_header_value() == "sha1:UZY6V2427646525723"
+
+    let bad1: bool = try {
+        let _ = DigestValue.parse("nocolon")?
+        false
+    } catch {
+        WarcError.InvalidDigest { .. } => true,
+        _ => ?,
+    }
+    assert bad1
+    let bad2: bool = try {
+        let _ = DigestValue.parse(":missingalg")?
+        false
+    } catch {
+        WarcError.InvalidDigest { .. } => true,
+        _ => ?,
+    }
+    assert bad2
+    let bad3: bool = try {
+        let _ = DigestValue.parse("sha256:")?
+        false
+    } catch {
+        WarcError.InvalidDigest { .. } => true,
+        _ => ?,
+    }
+    assert bad3
+}
+
+test "streaming_parse_warc_1_0_and_1_1_and_owned_conversion" {
+    let raw: Vec<u8> = build_sample_stream()?
+    let data: [u8] = raw.view_of()
+
+    let it: WarcIter = WarcIter.new(data)
+    let .Some(r0) = it.next(data)? else { assert false; return }
+    assert r0.version() == .Warc1_0
+    assert r0.warc_type() == .WarcInfo
+    assert r0.header_count() == 6u32
+    assert r0.content_length() == 60u64
+    assert !r0.has_target_uri()
+
+    let .Some(r1) = it.next(data)? else { assert false; return }
+    assert r1.version() == .Warc1_1
+    assert r1.warc_type() == .Response
+    assert r1.header_count() == 12u32
+    assert r1.has_target_uri()
+    assert r1.truncated_reason(data) == .Some(.Length)
+    let .Some(bd) = r1.block_digest(data)? else { assert false; return }
+    assert bytes_eq(bd.algorithm_bytes(data), "sha1")
+    let .Some(pd) = r1.payload_digest(data)? else { assert false; return }
+    assert bytes_eq(pd.algorithm_bytes(data), "sha256")
+    let .Some(ip) = r1.ip_address_bytes(data) else { assert false; return }
+    assert bytes_eq(ip, "93.184.216.34")
+    assert it.next(data)?.is_none()
+    assert it.is_empty()
+
+    let all: Vec<WarcRecord> = parse_all_records(data)?
+    assert all.len() == 2u64
+    assert all[0u64].version == .Warc1_0
+    assert all[0u64].warc_type == .WarcInfo
+    assert all[1u64].version == .Warc1_1
+    assert all[1u64].warc_type == .Response
+    assert all[1u64].target_uri() == .Some("https://example.org/index.html")
+    assert all[1u64].ip_address() == .Some("93.184.216.34")
+    assert all[1u64].truncated_reason() == .Some(.Length)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_stream_walk(data: [u8]) -> u64 fails { WarcError } {
+    let it: WarcIter = WarcIter.new(data)
+    let total: u64 = 0u64
+    loop {
+        match it.next(data)? {
+            .Some(rec) => {
+                total += rec.version_bytes(data).len()
+                total += rec.warc_type().to_u8().to_u64()
+                total += rec.content_length()
+                total += rec.header_count().to_u64()
+                if rec.record_id_bytes(data) is .Some(id) { total += id.len() }
+                if rec.date_bytes(data) is .Some(d) { total += d.len() }
+                if rec.target_uri_bytes(data) is .Some(u) { total += u.len() }
+                if rec.content_type_bytes(data) is .Some(ct) { total += ct.len() }
+                if rec.block_digest(data)? is .Some(bd) { total += bd.algorithm_bytes(data).len() }
+                if rec.payload_digest(data)? is .Some(pd) { total += pd.encoded_digest_bytes(data).len() }
+                if rec.ip_address_bytes(data) is .Some(ip) { total += ip.len() }
+                if rec.warcinfo_id_bytes(data) is .Some(wi) { total += wi.len() }
+                if rec.truncated_reason(data) is .Some(_) { total += 1u64 }
+                total += rec.body_slice(data).len()
+
+                // Also walk every single header via HeaderIter with 0 heap allocs
+                let hit: HeaderIter = rec.headers()
+                let seen: u32 = 0u32
+                loop {
+                    match hit.next(data)? {
+                        .Some(h) => {
+                            total += h.name_bytes(data).len() + h.value_bytes(data).len()
+                            seen += 1u32
+                        },
+                        .None => break,
+                    }
+                }
+                if seen != rec.header_count() {
+                    fail WarcError.MalformedHeader { offset: rec.record_start }
+                }
+                validate_record_strict(data, rec)?
+            },
+            .None => break,
+        }
+    }
+    total
+}
+
+test "zero_heap_allocs_budget_warc_iter_and_header_iter" {
+    let raw: Vec<u8> = build_sample_stream()?
+    let total: u64 = zero_alloc_stream_walk(raw.view_of())?
+    assert total > 0u64
+}
+
+test "folded_rfc2822_continuation_headers_and_ows" {
+    let raw_str: str = "WARC/1.1\r\n"
+    raw_str.push("WARC-Type :   response  \r\n")
+    raw_str.push("WARC-Record-ID: <urn:uuid:11111111-1111-4111-8111-111111111111>\r\n")
+    raw_str.push("WARC-Date: 2026-10-15T12:34:56Z\r\n")
+    raw_str.push("WARC-Target-URI: https://example.org/path\r\n")
+    raw_str.push(" \t/continued-segment\r\n")
+    raw_str.push("  ?k=v\r\n")
+    raw_str.push("X-Empty:\r\n")
+    raw_str.push("Content-Length: 4\r\n")
+    raw_str.push("\r\n")
+    raw_str.push("BODY\r\n\r\n")
+
+    let data: [u8] = raw_str
+    let pair: (WarcRecordRef, u64) = parse_record_ref(data)?
+    let rec: WarcRecordRef = pair.0
+    assert pair.1 == data.len()
+    assert rec.header_count() == 6u32
+    assert rec.warc_type() == .Response
+    assert bytes_eq(rec.body_slice(data), "BODY")
+
+    let .Some(uri_hdr) = rec.find_header(data, .TargetUri)? else { assert false; return }
+    assert uri_hdr.folded
+    assert uri_hdr.value_str(data)? == "https://example.org/path /continued-segment ?k=v"
+
+    let .Some(empty_hdr) = rec.find_header_by_name(data, "x-empty")? else { assert false; return }
+    assert !empty_hdr.folded
+    assert empty_hdr.value_bytes(data).len() == 0u64
+
+    let owned: WarcRecord = rec.to_owned(data)?
+    assert owned.target_uri() == .Some("https://example.org/path /continued-segment ?k=v")
+}
+
+test "upstream_zero_and_nonzero_content_length_records" {
+    // Ported from jedireza/warc warc_reader::next_item_tests::zero_and_nonzero_content_length
+    let raw_str: str = "WARC/1.0\r\n"
+    raw_str.push("Warc-Type: revisit\r\n")
+    raw_str.push("Content-Length: 0\r\n")
+    raw_str.push("WARC-Record-Id: <urn:test:zero-content-length>\r\n")
+    raw_str.push("WARC-Date: 2020-07-08T02:52:57Z\r\n")
+    raw_str.push("\r\n")
+    raw_str.push("\r\n\r\n")
+    raw_str.push("WARC/1.0\r\n")
+    raw_str.push("Warc-Type: resource\r\n")
+    raw_str.push("Content-Length: 7\r\n")
+    raw_str.push("WARC-Record-Id: <urn:test:nonzero-content-length>\r\n")
+    raw_str.push("WARC-Date: 2020-07-08T02:52:58Z\r\n")
+    raw_str.push("\r\n")
+    raw_str.push("1234567\r\n\r\n")
+
+    let data: [u8] = raw_str
+    let it: WarcIter = WarcIter.new(data)
+    let .Some(a) = it.next(data)? else { assert false; return }
+    assert a.version() == .Warc1_0
+    assert a.warc_type() == .Revisit
+    assert a.content_length() == 0u64
+    assert a.body_slice(data).len() == 0u64
+
+    let .Some(b) = it.next(data)? else { assert false; return }
+    assert b.warc_type() == .Resource
+    assert b.content_length() == 7u64
+    assert bytes_eq(b.body_slice(data), "1234567")
+    assert it.next(data)?.is_none()
+}
+
+test "binary_payload_with_embedded_crlf_crlf_and_null_bytes" {
+    let payload: Vec<u8> = [0x00u8, 0xFFu8, 0xFEu8, 0x0Du8, 0x0Au8, 0x0Du8, 0x0Au8, 0x89u8, 0x50u8, 0x4Eu8, 0x47u8]
+    let rec: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Resource,
+        "<urn:uuid:22222222-2222-4222-8222-222222222222>",
+        "2026-10-15T14:00:00Z",
+    )
+        .target_uri("https://cdn.example.org/img.png")
+        .content_type("image/png")
+        .body(payload)
+        .build()
+
+    let wire: Vec<u8> = write_record(rec)?
+    let parsed: WarcRecord = parse_record(wire.view_of())?
+    assert parsed.body.len() == 11u64
+    assert bytes_eq(parsed.body_bytes(), payload.view_of())
+
+    let reserialized: Vec<u8> = write_record(parsed)?
+    assert bytes_eq(wire.view_of(), reserialized.view_of())
+}
+
+test "multi_value_warc_concurrent_to_preserved" {
+    let rec: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Metadata,
+        "<urn:uuid:33333333-3333-4333-8333-333333333333>",
+        "2026-10-15T14:05:00Z",
+    )
+        .concurrent_to("<urn:uuid:33333333-3333-4333-8333-333333333331>")
+        .concurrent_to("<urn:uuid:33333333-3333-4333-8333-333333333332>")
+        .content_type("application/warc-fields")
+        .body_str("outlink: https://example.org/a\r\n")
+        .build()
+    let wire: Vec<u8> = write_record(rec)?
+    let parsed: WarcRecord = parse_record(wire.view_of())?
+    let conc: Vec<str> = parsed.headers_all(.ConcurrentTo)
+    assert conc.len() == 2u64
+    assert conc[0u64] == "<urn:uuid:33333333-3333-4333-8333-333333333331>"
+    assert conc[1u64] == "<urn:uuid:33333333-3333-4333-8333-333333333332>"
+}
+
+test "writer_rejects_crlf_injection_and_roundtrips_record_ref" {
+    let bad_val: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Resource,
+        "<urn:uuid:44444444-4444-4444-8444-444444444444>",
+        "2026-10-15T14:10:00Z",
+    )
+        .target_uri("https://example.org/\r\nEvil-Header: injected")
+        .build()
+    let rejected_val: bool = try {
+        let _ = write_record(bad_val)?
+        false
+    } catch {
+        WarcError.InvalidHeaderByte { byte: 13u8, .. } => true,
+        _ => ?,
+    }
+    assert rejected_val
+
+    let bad_name: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Resource,
+        "<urn:uuid:44444444-4444-4444-8444-444444444444>",
+        "2026-10-15T14:10:00Z",
+    )
+        .header(.Unknown("Bad Header:Name"), "ok")
+        .build()
+    let rejected_name: bool = try {
+        let _ = write_record(bad_name)?
+        false
+    } catch {
+        WarcError.InvalidHeaderByte { .. } => true,
+        _ => ?,
+    }
+    assert rejected_name
+
+    // write_record_ref_into byte-for-byte identity
+    let raw: Vec<u8> = build_sample_stream()?
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let it: WarcIter = WarcIter.new(raw.view_of())
+    loop {
+        match it.next(raw.view_of())? {
+            .Some(r) => write_record_ref_into(raw.view_of(), r, mut out),
+            .None => break,
+        }
+    }
+    assert bytes_eq(raw.view_of(), out.view_of())
+}
+
+test "parser_error_modes_strict_and_limits" {
+    // Missing WARC/ prefix
+    let e1: bool = try {
+        let _ = parse_record_ref("HTTP/1.1 200 OK\r\n\r\n")?
+        false
+    } catch {
+        WarcError.InvalidVersionLine { .. } => true,
+        _ => ?,
+    }
+    assert e1
+
+    // LF instead of CRLF in strict mode
+    let lf_rec: str = "WARC/1.0\nWARC-Type: resource\nContent-Length: 2\n\nhi\n\n"
+    let e2: bool = try {
+        let _ = parse_record_ref(lf_rec)?
+        false
+    } catch {
+        WarcError.ExpectedCrlf { .. } => true,
+        _ => ?,
+    }
+    assert e2
+
+    // Same LF record succeeds when strict_crlf = false & require_trailing_crlf_crlf = false
+    let lenient: ParseOptions = ParseOptions {
+        strict_crlf: false,
+        allow_folded_headers: true,
+        require_content_length: true,
+        require_trailing_crlf_crlf: false,
+        max_headers: 64u32,
+        max_header_bytes: 4096u64,
+    }
+    let lit: WarcIter = WarcIter.with_options(lf_rec, lenient)
+    let .Some(lrec) = lit.next(lf_rec)? else { assert false; return }
+    assert lrec.content_length() == 2u64
+    assert bytes_eq(lrec.body_slice(lf_rec), "hi")
+
+    // Missing Content-Length
+    let no_cl: str = "WARC/1.0\r\nWARC-Type: resource\r\n\r\n\r\n\r\n"
+    let e3: bool = try {
+        let _ = parse_record_ref(no_cl)?
+        false
+    } catch {
+        WarcError.MissingContentLength { .. } => true,
+        _ => ?,
+    }
+    assert e3
+
+    // Non-numeric Content-Length (ported from jedireza/warc "content-length: R2D2")
+    let bad_cl: str = "WARC/1.0\r\ncontent-length: R2D2\r\n\r\n\r\n\r\n"
+    let e4: bool = try {
+        let _ = parse_record_ref(bad_cl)?
+        false
+    } catch {
+        WarcError.InvalidContentLength { .. } => true,
+        _ => ?,
+    }
+    assert e4
+
+    // Missing trailing \r\n\r\n
+    let bad_term: str = "WARC/1.0\r\nWARC-Type: resource\r\nContent-Length: 3\r\n\r\nabc\r\n"
+    let e5: bool = try {
+        let _ = parse_record_ref(bad_term)?
+        false
+    } catch {
+        WarcError.InvalidRecordTerminator { .. } => true,
+        _ => ?,
+    }
+    assert e5
+
+    // Truncated body
+    let trunc_body: str = "WARC/1.0\r\nWARC-Type: resource\r\nContent-Length: 50\r\n\r\nshort\r\n\r\n"
+    let e6: bool = try {
+        let _ = parse_record_ref(trunc_body)?
+        false
+    } catch {
+        WarcError.TruncatedBody { expected: 50u64, .. } => true,
+        _ => ?,
+    }
+    assert e6
+
+    // Header limit enforcement
+    let tight: ParseOptions = ParseOptions {
+        strict_crlf: true,
+        allow_folded_headers: true,
+        require_content_length: true,
+        require_trailing_crlf_crlf: true,
+        max_headers: 1u32,
+        max_header_bytes: 4096u64,
+    }
+    let two_hdrs: str = "WARC/1.0\r\nWARC-Type: resource\r\nContent-Length: 0\r\n\r\n\r\n\r\n"
+    let e7: bool = try {
+        let it7: WarcIter = WarcIter.with_options(two_hdrs, tight)
+        let _ = it7.next(two_hdrs)?
+        false
+    } catch {
+        WarcError.HeaderLimitExceeded { .. } => true,
+        _ => ?,
+    }
+    assert e7
+}
+
+test "content_length_u64_overflow_and_max_bounds" {
+    let over1: str = "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 18446744073709551616\r\n\r\n\r\n\r\n"
+    let r1: bool = try {
+        let _ = parse_record_ref(over1)?
+        false
+    } catch {
+        WarcError.InvalidContentLength { .. } => true,
+        _ => ?,
+    }
+    assert r1
+
+    let over2: str = "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 999999999999999999999\r\n\r\n\r\n\r\n"
+    let r2: bool = try {
+        let _ = parse_record_ref(over2)?
+        false
+    } catch {
+        WarcError.InvalidContentLength { .. } => true,
+        _ => ?,
+    }
+    assert r2
+
+    let neg: str = "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: -1\r\n\r\n\r\n\r\n"
+    let r3: bool = try {
+        let _ = parse_record_ref(neg)?
+        false
+    } catch {
+        WarcError.InvalidContentLength { .. } => true,
+        _ => ?,
+    }
+    assert r3
+
+    // Valid u64::MAX triggers TruncatedBody cleanly without arithmetic overflow
+    let huge: str = "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 18446744073709551615\r\n\r\nabc\r\n\r\n"
+    let r4: bool = try {
+        let _ = parse_record_ref(huge)?
+        false
+    } catch {
+        WarcError.TruncatedBody { expected: 18446744073709551615u64, .. } => true,
+        _ => ?,
+    }
+    assert r4
+}
+
+test "folded_headers_disabled_option_and_unfold_edge_cases" {
+    let raw: str = "WARC/1.1\r\nWARC-Type: metadata\r\nX-Note: line1\r\n  line2\r\nContent-Length: 0\r\n\r\n\r\n\r\n"
+    let no_fold: ParseOptions = ParseOptions {
+        strict_crlf: true,
+        allow_folded_headers: false,
+        require_content_length: true,
+        require_trailing_crlf_crlf: true,
+        max_headers: 64u32,
+        max_header_bytes: 4096u64,
+    }
+    let rejected: bool = try {
+        let it: WarcIter = WarcIter.with_options(raw, no_fold)
+        let _ = it.next(raw)?
+        false
+    } catch {
+        WarcError.MalformedHeader { .. } => true,
+        _ => ?,
+    }
+    assert rejected
+
+    // Direct HeaderIter.with_options + unfold_header_value with tabs and multiple breaks
+    assert unfold_header_value("alpha\r\n\t\tbeta\n   gamma")? == "alpha beta gamma"
+    assert unfold_header_value("single-line")? == "single-line"
+}
+
+test "warc_iter_offsets_and_skip_without_body_copy" {
+    let raw: Vec<u8> = build_sample_stream()?
+    let data: [u8] = raw.view_of()
+    let it: WarcIter = WarcIter.new(data)
+    assert it.pos() == 0u64
+    assert it.remaining() == data.len()
+
+    let .Some(r0) = it.next(data)? else { assert false; return }
+    assert r0.record_range().start == 0u64
+    assert r0.record_range().end == it.pos()
+    assert it.remaining() == data.len() - r0.record_range().len()
+
+    let .Some(r1) = it.next(data)? else { assert false; return }
+    assert r1.record_range().start == r0.record_range().end
+    assert r1.record_range().end == data.len()
+    assert r1.body_range().len() == r1.content_length()
+    assert it.is_empty()
+    assert it.remaining() == 0u64
+}
+
+test "iipc_extension_headers_and_owned_digest_accessors" {
+    let rec: WarcRecord = WarcRecordBuilder.warc1_1(
+        .Response,
+        "<urn:uuid:66666666-6666-4666-8666-666666666666>",
+        "2026-10-15T16:00:00Z",
+    )
+        .target_uri("https://example.org/h2")
+        .content_type("application/http; msgtype=response")
+        .block_digest("sha256:0011223344556677")
+        .payload_digest("sha1:AABBCCDD")
+        .header(.Protocol, "h2")
+        .header(.CipherSuite, "TLS_AES_256_GCM_SHA384")
+        .header(.PageId, "page-0001")
+        .header(.WarcJsonMetadata, "{\"crawler\":\"blood\"}")
+        .body_str("HTTP/2 200\r\n\r\nok")
+        .build()
+
+    let wire: Vec<u8> = write_record(rec)?
+    let parsed: WarcRecord = parse_record(wire.view_of())?
+    assert parsed.header(.Protocol) == .Some("h2")
+    assert parsed.header(.CipherSuite) == .Some("TLS_AES_256_GCM_SHA384")
+    assert parsed.header(.PageId) == .Some("page-0001")
+    assert parsed.header(.WarcJsonMetadata) == .Some("{\"crawler\":\"blood\"}")
+    let .Some(bd) = parsed.block_digest()? else { assert false; return }
+    assert bd == DigestValue { algorithm: "sha256", encoded_digest: "0011223344556677" }
+    let .Some(pd) = parsed.payload_digest()? else { assert false; return }
+    assert pd == DigestValue { algorithm: "sha1", encoded_digest: "AABBCCDD" }
+}

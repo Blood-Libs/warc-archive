@@ -1,0 +1,452 @@
+/// ISO 28500:2009 (WARC 1.0), ISO 28500:2017 (WARC 1.1), and IIPC standard WARC header
+/// definitions with zero-allocation case-insensitive matching by length and discriminator byte.
+namespace warc_archive
+
+/// Zero-allocation header classifier covering all 21 official ISO 28500:2017 headers
+/// plus 9 standard IIPC / archive ecosystem headers (30 named headers total) and `Unknown`.
+@derive(Copy, Eq, Show)
+pub enum HeaderKind {
+    // --- 21 Official ISO 28500:2009 & ISO 28500:2017 Headers ---
+    RecordId
+    ContentLength
+    Date
+    WarcType
+    ContentType
+    ConcurrentTo
+    BlockDigest
+    PayloadDigest
+    IpAddress
+    RefersTo
+    RefersToTargetUri
+    RefersToDate
+    TargetUri
+    Truncated
+    WarcinfoId
+    Filename
+    Profile
+    IdentifiedPayloadType
+    SegmentOriginId
+    SegmentNumber
+    SegmentTotalLength
+
+    // --- 9 Standard IIPC / Internet Archive / Common Crawl / Webrecorder Extensions ---
+    Protocol
+    CipherSuite
+    SourceUri
+    CreationDate
+    Compression
+    RecordSize
+    PageId
+    ResourceType
+    WarcJsonMetadata
+
+    // --- Unrecognized / Custom Extension Header ---
+    Unknown
+}
+
+/// Owned WARC header name covering all 30 official & standard headers plus `Unknown(str)`.
+@derive(Eq, Show)
+pub enum WarcHeader {
+    RecordId
+    ContentLength
+    Date
+    WarcType
+    ContentType
+    ConcurrentTo
+    BlockDigest
+    PayloadDigest
+    IpAddress
+    RefersTo
+    RefersToTargetUri
+    RefersToDate
+    TargetUri
+    Truncated
+    WarcinfoId
+    Filename
+    Profile
+    IdentifiedPayloadType
+    SegmentOriginId
+    SegmentNumber
+    SegmentTotalLength
+    Protocol
+    CipherSuite
+    SourceUri
+    CreationDate
+    Compression
+    RecordSize
+    PageId
+    ResourceType
+    WarcJsonMetadata
+    Unknown(str)
+}
+
+/// Ultra-fast zero-allocation case-insensitive WARC header name matcher.
+/// Switches on exact byte length (`9..=28`) and a single discriminator byte,
+/// then verifies all bytes with SIMD-accelerated `std.bytes.eq_ignore_ascii_case`.
+@inline
+pub fn parse_header_kind(data: [u8], start: u64, end: u64) -> HeaderKind {
+    if end <= start || end > data.len() {
+        return .Unknown
+    }
+    let len: u64 = end - start
+    match len {
+        9u64 => {
+            let d: u8 = ascii_lower_byte(data[start + 5u64])
+            if d == 100u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Date") {
+                return .Date
+            }
+            if d == 116u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Type") {
+                return .WarcType
+            }
+            .Unknown
+        },
+        12u64 => {
+            let b0: u8 = ascii_lower_byte(data[start])
+            if b0 == 99u8 {
+                if std.bytes.eq_ignore_ascii_case(data, start, end, "Content-Type") {
+                    return .ContentType
+                }
+            } else if b0 == 119u8 {
+                let d6: u8 = ascii_lower_byte(data[start + 6u64])
+                if d6 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Profile") {
+                    return .Profile
+                }
+                if d6 == 97u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Page-ID") {
+                    return .PageId
+                }
+            }
+            .Unknown
+        },
+        13u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 102u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Filename") {
+                return .Filename
+            }
+            if d5 == 112u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Protocol") {
+                return .Protocol
+            }
+            .Unknown
+        },
+        14u64 => {
+            let b0: u8 = ascii_lower_byte(data[start])
+            if b0 == 99u8 {
+                if std.bytes.eq_ignore_ascii_case(data, start, end, "Content-Length") {
+                    return .ContentLength
+                }
+            } else if b0 == 119u8 {
+                let d5: u8 = ascii_lower_byte(data[start + 5u64])
+                if d5 == 114u8 {
+                    let d7: u8 = ascii_lower_byte(data[start + 7u64])
+                    if d7 == 99u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Record-ID") {
+                        return .RecordId
+                    }
+                    if d7 == 102u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Refers-To") {
+                        return .RefersTo
+                    }
+                } else if d5 == 116u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Truncated") {
+                    return .Truncated
+                }
+            }
+            .Unknown
+        },
+        15u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 116u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Target-URI") {
+                return .TargetUri
+            }
+            if d5 == 105u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-IP-Address") {
+                return .IpAddress
+            }
+            if d5 == 115u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Source-URI") {
+                return .SourceUri
+            }
+            .Unknown
+        },
+        16u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 119u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Warcinfo-ID") {
+                return .WarcinfoId
+            }
+            if d5 == 99u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Compression") {
+                return .Compression
+            }
+            if d5 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Record-Size") {
+                return .RecordSize
+            }
+            .Unknown
+        },
+        17u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 98u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Block-Digest") {
+                return .BlockDigest
+            }
+            if d5 == 99u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Cipher-Suite") {
+                return .CipherSuite
+            }
+            .Unknown
+        },
+        18u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 99u8 {
+                let d6: u8 = ascii_lower_byte(data[start + 6u64])
+                if d6 == 111u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Concurrent-To") {
+                    return .ConcurrentTo
+                }
+                if d6 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Creation-Date") {
+                    return .CreationDate
+                }
+            } else if d5 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Resource-Type") {
+                return .ResourceType
+            } else if d5 == 106u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-JSON-Metadata") {
+                return .WarcJsonMetadata
+            }
+            .Unknown
+        },
+        19u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 112u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Payload-Digest") {
+                return .PayloadDigest
+            }
+            if d5 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Refers-To-Date") {
+                return .RefersToDate
+            }
+            if d5 == 115u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Segment-Number") {
+                return .SegmentNumber
+            }
+            .Unknown
+        },
+        22u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Segment-Origin-ID") {
+                .SegmentOriginId
+            } else {
+                .Unknown
+            }
+        },
+        25u64 => {
+            let d5: u8 = ascii_lower_byte(data[start + 5u64])
+            if d5 == 114u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Refers-To-Target-URI") {
+                return .RefersToTargetUri
+            }
+            if d5 == 115u8 && std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Segment-Total-Length") {
+                return .SegmentTotalLength
+            }
+            .Unknown
+        },
+        28u64 => {
+            if std.bytes.eq_ignore_ascii_case(data, start, end, "WARC-Identified-Payload-Type") {
+                .IdentifiedPayloadType
+            } else {
+                .Unknown
+            }
+        },
+        _ => .Unknown,
+    }
+}
+
+/// Returns the canonical ISO 28500 Title-Case header name for a `HeaderKind`.
+pub fn HeaderKind.canonical_name(k: HeaderKind) -> str {
+    match k {
+        .RecordId => "WARC-Record-ID",
+        .ContentLength => "Content-Length",
+        .Date => "WARC-Date",
+        .WarcType => "WARC-Type",
+        .ContentType => "Content-Type",
+        .ConcurrentTo => "WARC-Concurrent-To",
+        .BlockDigest => "WARC-Block-Digest",
+        .PayloadDigest => "WARC-Payload-Digest",
+        .IpAddress => "WARC-IP-Address",
+        .RefersTo => "WARC-Refers-To",
+        .RefersToTargetUri => "WARC-Refers-To-Target-URI",
+        .RefersToDate => "WARC-Refers-To-Date",
+        .TargetUri => "WARC-Target-URI",
+        .Truncated => "WARC-Truncated",
+        .WarcinfoId => "WARC-Warcinfo-ID",
+        .Filename => "WARC-Filename",
+        .Profile => "WARC-Profile",
+        .IdentifiedPayloadType => "WARC-Identified-Payload-Type",
+        .SegmentOriginId => "WARC-Segment-Origin-ID",
+        .SegmentNumber => "WARC-Segment-Number",
+        .SegmentTotalLength => "WARC-Segment-Total-Length",
+        .Protocol => "WARC-Protocol",
+        .CipherSuite => "WARC-Cipher-Suite",
+        .SourceUri => "WARC-Source-URI",
+        .CreationDate => "WARC-Creation-Date",
+        .Compression => "WARC-Compression",
+        .RecordSize => "WARC-Record-Size",
+        .PageId => "WARC-Page-ID",
+        .ResourceType => "WARC-Resource-Type",
+        .WarcJsonMetadata => "WARC-JSON-Metadata",
+        .Unknown => "",
+    }
+}
+
+/// Returns the lowercase header name (matching `jedireza/warc` `Display` output).
+pub fn HeaderKind.lower_name(k: HeaderKind) -> str {
+    match k {
+        .RecordId => "warc-record-id",
+        .ContentLength => "content-length",
+        .Date => "warc-date",
+        .WarcType => "warc-type",
+        .ContentType => "content-type",
+        .ConcurrentTo => "warc-concurrent-to",
+        .BlockDigest => "warc-block-digest",
+        .PayloadDigest => "warc-payload-digest",
+        .IpAddress => "warc-ip-address",
+        .RefersTo => "warc-refers-to",
+        .RefersToTargetUri => "warc-refers-to-target-uri",
+        .RefersToDate => "warc-refers-to-date",
+        .TargetUri => "warc-target-uri",
+        .Truncated => "warc-truncated",
+        .WarcinfoId => "warc-warcinfo-id",
+        .Filename => "warc-filename",
+        .Profile => "warc-profile",
+        .IdentifiedPayloadType => "warc-identified-payload-type",
+        .SegmentOriginId => "warc-segment-origin-id",
+        .SegmentNumber => "warc-segment-number",
+        .SegmentTotalLength => "warc-segment-total-length",
+        .Protocol => "warc-protocol",
+        .CipherSuite => "warc-cipher-suite",
+        .SourceUri => "warc-source-uri",
+        .CreationDate => "warc-creation-date",
+        .Compression => "warc-compression",
+        .RecordSize => "warc-record-size",
+        .PageId => "warc-page-id",
+        .ResourceType => "warc-resource-type",
+        .WarcJsonMetadata => "warc-json-metadata",
+        .Unknown => "",
+    }
+}
+
+/// Returns `true` if `k` is one of the 21 core ISO 28500:2009 / 2017 standardized headers.
+pub fn HeaderKind.is_iso28500(k: HeaderKind) -> bool {
+    match k {
+        .RecordId
+        | .ContentLength
+        | .Date
+        | .WarcType
+        | .ContentType
+        | .ConcurrentTo
+        | .BlockDigest
+        | .PayloadDigest
+        | .IpAddress
+        | .RefersTo
+        | .RefersToTargetUri
+        | .RefersToDate
+        | .TargetUri
+        | .Truncated
+        | .WarcinfoId
+        | .Filename
+        | .Profile
+        | .IdentifiedPayloadType
+        | .SegmentOriginId
+        | .SegmentNumber
+        | .SegmentTotalLength => true,
+        _ => false,
+    }
+}
+
+/// Returns `true` for headers introduced in ISO 28500:2017 (WARC 1.1).
+pub fn HeaderKind.is_warc_1_1_only(k: HeaderKind) -> bool {
+    k is .RefersToTargetUri | .RefersToDate
+}
+
+/// Converts a known `HeaderKind` to an owned `WarcHeader`, using `raw_name` when `.Unknown`.
+pub fn WarcHeader.from_kind_and_name(k: HeaderKind, raw_name: str) -> WarcHeader {
+    match k {
+        .RecordId => .RecordId,
+        .ContentLength => .ContentLength,
+        .Date => .Date,
+        .WarcType => .WarcType,
+        .ContentType => .ContentType,
+        .ConcurrentTo => .ConcurrentTo,
+        .BlockDigest => .BlockDigest,
+        .PayloadDigest => .PayloadDigest,
+        .IpAddress => .IpAddress,
+        .RefersTo => .RefersTo,
+        .RefersToTargetUri => .RefersToTargetUri,
+        .RefersToDate => .RefersToDate,
+        .TargetUri => .TargetUri,
+        .Truncated => .Truncated,
+        .WarcinfoId => .WarcinfoId,
+        .Filename => .Filename,
+        .Profile => .Profile,
+        .IdentifiedPayloadType => .IdentifiedPayloadType,
+        .SegmentOriginId => .SegmentOriginId,
+        .SegmentNumber => .SegmentNumber,
+        .SegmentTotalLength => .SegmentTotalLength,
+        .Protocol => .Protocol,
+        .CipherSuite => .CipherSuite,
+        .SourceUri => .SourceUri,
+        .CreationDate => .CreationDate,
+        .Compression => .Compression,
+        .RecordSize => .RecordSize,
+        .PageId => .PageId,
+        .ResourceType => .ResourceType,
+        .WarcJsonMetadata => .WarcJsonMetadata,
+        .Unknown => .Unknown(raw_name.clone()),
+    }
+}
+
+/// Parses an owned `WarcHeader` case-insensitively from raw bytes.
+pub fn WarcHeader.parse_bytes(bytes: [u8]) -> WarcHeader fails { WarcError } {
+    let k: HeaderKind = parse_header_kind(bytes, 0u64, bytes.len())
+    if k is .Unknown {
+        let s: str = std.bytes.to_str(bytes) catch {
+            std.Malformed { at } => fail WarcError.InvalidUtf8 { offset: at },
+        }
+        return .Unknown(move s)
+    }
+    WarcHeader.from_kind_and_name(k, "")
+}
+
+/// Parses an owned `WarcHeader` case-insensitively from a string.
+pub fn WarcHeader.parse(name: str) -> WarcHeader {
+    let b: [u8] = name
+    let k: HeaderKind = parse_header_kind(b, 0u64, b.len())
+    WarcHeader.from_kind_and_name(k, name)
+}
+
+/// Returns the zero-copy `HeaderKind` corresponding to an owned `WarcHeader`.
+pub fn WarcHeader.kind(h: WarcHeader) -> HeaderKind {
+    match h {
+        .RecordId => .RecordId,
+        .ContentLength => .ContentLength,
+        .Date => .Date,
+        .WarcType => .WarcType,
+        .ContentType => .ContentType,
+        .ConcurrentTo => .ConcurrentTo,
+        .BlockDigest => .BlockDigest,
+        .PayloadDigest => .PayloadDigest,
+        .IpAddress => .IpAddress,
+        .RefersTo => .RefersTo,
+        .RefersToTargetUri => .RefersToTargetUri,
+        .RefersToDate => .RefersToDate,
+        .TargetUri => .TargetUri,
+        .Truncated => .Truncated,
+        .WarcinfoId => .WarcinfoId,
+        .Filename => .Filename,
+        .Profile => .Profile,
+        .IdentifiedPayloadType => .IdentifiedPayloadType,
+        .SegmentOriginId => .SegmentOriginId,
+        .SegmentNumber => .SegmentNumber,
+        .SegmentTotalLength => .SegmentTotalLength,
+        .Protocol => .Protocol,
+        .CipherSuite => .CipherSuite,
+        .SourceUri => .SourceUri,
+        .CreationDate => .CreationDate,
+        .Compression => .Compression,
+        .RecordSize => .RecordSize,
+        .PageId => .PageId,
+        .ResourceType => .ResourceType,
+        .WarcJsonMetadata => .WarcJsonMetadata,
+        .Unknown(_) => .Unknown,
+    }
+}
+
+/// Returns the canonical ISO 28500 header name string (or raw name for `Unknown`).
+pub fn WarcHeader.canonical_name(h: WarcHeader) -> str {
+    match h {
+        .Unknown(s) => s.clone(),
+        _ => h.kind().canonical_name(),
+    }
+}
