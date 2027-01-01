@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>warc-archive | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="warc-archive (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc ISO 28500 WARC 1.0/1.1 Web ARChive streaming parser, 30-header case-insen">
+  <link rel="canonical" href="https://blood-libs.github.io/warc-archive/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="warc-archive | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="warc-archive (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc ISO 28500 WARC 1.0/1.1 Web ARChive streaming parser, 30-header case-insen">
+  <meta property="og:url" content="https://blood-libs.github.io/warc-archive/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="warc-archive | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="warc-archive (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc ISO 28500 WARC 1.0/1.1 Web ARChive streaming parser, 30-header case-insen">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "warc-archive", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc ISO 28500 WARC 1.0/1.1 Web ARChive streaming parser, 30-header case-insensitive matcher, HTTP/warc-fields splitter, validator & writer", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/warc-archive", "url": "https://blood-libs.github.io/warc-archive/", "license": "https://opensource.org/licenses/MIT", "keywords": ["blood", "blood-lang", "common-crawl", "iso-28500", "warc", "wasm32", "web-archive", "zero-alloc", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">warc-archive</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/warc-archive" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>warc-archive</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc ISO 28500 WARC 1.0/1.1 Web ARChive streaming parser, 30-header case-insensitive matcher, HTTP/warc-fields splitter, validator &amp; writer</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">27/27 native passed</strong> (1.02s)</span><span>Upstream <strong>warc 0.4.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/warc-archive" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/warc-archive/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/warc-archive@v0.1.0 --name warc_archive</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;warc_archive&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 1.99x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:50.3%"></div></div><span class="bar-val">0.276 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.550 ms</span></div>
+              <p class="bench-note">136 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (0 imports)</span>
+                <span class="bench-verdict is-blood">Blood compiles</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:100%"></div></div><span class="bar-val">0.345 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:0%"></div></div><span class="bar-val">N/A</span></div>
+              <p class="bench-note">cargo wasm32 build failed: error: the wasm*-unknown-unknown targets are not supported by default, you may need to enable the &quot;js&quot; feature. For more information see: https://docs.rs/getrandom/#webassembly-support | 346 | / compile_error!(&quot;the wasm*-unknown-unknown targets are not supported by \ | error: could not compile `getrandom` (lib) due to 1 previous error</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-55% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:44.9%"></div></div><span class="bar-val">160.3 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">357.2 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>6.4 KiB</strong> (Rust N/A freestanding)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-14% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:85.7%"></div></div><span class="bar-val">1876 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">2188 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">277319 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">12934120659490033480</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 5.00x / Rust 5.01x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">49e0452993ca4c2d81477c4ae95d0028033458c2d968d31339c3c7816f1cd1c1</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 1.99× faster natively</strong> (<code>0.276 ms</code> vs <code>0.550 ms</code>) and Blood runs <strong>100% freestanding in WASM32</strong> (<code>0.345 ms</code>, <code>6.4 KiB</code> <code>Oz</code> gz, <code>0</code> host imports), whereas <code>warc</code> 0.4.0 fails freestanding <code>wasm32-unknown-unknown</code>, with <code>0 unsafe</code>, <code>caps: []</code>, -55% native ELF, and -14% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Clean-room, zero-copy streaming parser, ISO 28500 validator, payload helper suite, and canonical writer for <strong>ISO 28500:2009 (WARC 1.0)</strong> and <strong>ISO 28500:2017 (WARC 1.1)</strong> Web ARChive files (Internet Archive / Common Crawl format) in pure <strong>Blood <code>v0.0.26</code></strong>.</p>
+<ul><li><strong>Pure &amp; freestanding:</strong> <code>caps: []</code>, <code>0 unsafe</code>, <code>0 extern service</code>, zero external dependencies (<code>std</code> only), zero disk/network I/O — works identically on native LLVM, BIR VM, and freestanding <code>wasm32-unknown-unknown</code> (<code>0</code> host imports).</li><li><strong>Zero-allocation streaming:</strong> <code>WarcIter</code>, 56-byte cache-line-sized <code>WarcRecordRef</code>, <code>HeaderIter</code>, <code>HttpPayloadRef</code>, <code>WarcFieldsIter</code>, and <code>validate_record_strict</code> all <code>@derive(Copy)</code> and perform <strong>0 heap allocations</strong> (verified by <code>@budget(max_heap_allocs: 0)</code> tests).</li><li><strong>SIMD-accelerated scanning:</strong> Uses <code>std.bytes.find_byte</code> for line/<code>:</code> scanning and length + discriminator-byte dispatch with <code>std.bytes.eq_ignore_ascii_case</code> for all 30 official &amp; standard WARC headers (21 ISO 28500:2017 headers + 9 IIPC / Webrecorder extensions).</li><li><strong>Canonical writer &amp; builder:</strong> <code>WarcRecordBuilder</code>, <code>write_record</code>, <code>write_record_into</code>, and <code>write_record_ref_into</code> compute exact <code>Content-Length</code>, enforce <code>\r\n</code> CRLF framing and trailing <code>\r\n\r\n</code>, block CR/LF header injection, and round-trip byte-for-byte.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>warc_archive</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;warc_archive&quot;</span>, git: <span class="tok-str">&quot;https://github.com/Blood-Libs/warc-archive&quot;</span>, tag: <span class="tok-str">&quot;v0.1.0&quot;</span>, caps: [] }
+    ]
+    caps: []
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-zero-copy-streaming-iteration-over-a-warc-buffer">Zero-Copy Streaming Iteration Over a <code>.warc</code> Buffer<a class="heading-anchor" href="#doc-zero-copy-streaming-iteration-over-a-warc-buffer" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-kw">let</span> it: warc_archive.WarcIter = warc_archive.WarcIter.new(data)
+<span class="tok-kw">loop</span> {
+    <span class="tok-kw">match</span> it.next(data)? {
+        .Some(rec) =&gt; {
+            <span class="tok-kw">let</span> kind: warc_archive.RecordTypeKind = rec.warc_type()
+            <span class="tok-kw">let</span> clen: <span class="tok-type">u64</span> = rec.content_length()
+            <span class="tok-kw">let</span> body: [<span class="tok-type">u8</span>] = rec.body_slice(data)
+            <span class="tok-kw">if</span> kind is .Response {
+                <span class="tok-kw">let</span> http: warc_archive.HttpPayloadRef = warc_archive.split_http_payload(body)?
+                <span class="tok-kw">let</span> status: <span class="tok-type">u16</span> = http.status_code
+                <span class="tok-kw">let</span> html: [<span class="tok-type">u8</span>] = http.body_bytes(body)
+            }
+        },
+        .None =&gt; <span class="tok-kw">break</span>,
+    }
+}</code></pre></div>
+<h3 id="doc-building-writing-canonical-warc-11-records">Building &amp; Writing Canonical WARC 1.1 Records<a class="heading-anchor" href="#doc-building-writing-canonical-warc-11-records" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">let</span> rec: warc_archive.WarcRecord = warc_archive.WarcRecordBuilder.warc1_1(
+    .Response,
+    <span class="tok-str">&quot;&lt;urn:uuid:00000000-0000-4000-8000-000000000002&gt;&quot;</span>,
+    <span class="tok-str">&quot;2026-10-15T12:00:01.250Z&quot;</span>,
+)
+    .target_uri(<span class="tok-str">&quot;https://example.org/index.html&quot;</span>)
+    .ip_address(<span class="tok-str">&quot;93.184.216.34&quot;</span>)
+    .block_digest(<span class="tok-str">&quot;sha1:UZY6V2427646525723&quot;</span>)
+    .content_type(<span class="tok-str">&quot;application/http; msgtype=response&quot;</span>)
+    .body_str(<span class="tok-str">&quot;HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n&lt;h1&gt;Hello&lt;/h1&gt;&quot;</span>)
+    .build()
+
+<span class="tok-kw">let</span> wire: <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt; = warc_archive.write_record(rec)?</code></pre></div>
+<h3 id="doc-strict-iso-28500-validation-applicationwarc-fields">Strict ISO 28500 Validation &amp; <code>application/warc-fields</code><a class="heading-anchor" href="#doc-strict-iso-28500-validation-applicationwarc-fields" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">let</span> pair: (warc_archive.WarcRecordRef, <span class="tok-type">u64</span>) = warc_archive.parse_record_ref(wire.view_of())?
+warc_archive.validate_record_strict(wire.view_of(), pair.<span class="tok-num">0</span>)?
+
+<span class="tok-kw">let</span> fields: <span class="tok-type">Vec</span>&lt;warc_archive.WarcField&gt; = warc_archive.parse_warc_fields(warcinfo_body)?</code></pre></div>
+<h2 id="doc-module-overview">Module Overview<a class="heading-anchor" href="#doc-module-overview" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>File</th><th>Responsibility</th></tr></thead><tbody><tr><td><code>error.blood</code></td><td>Zero-alloc <code>@derive(Copy, Eq, Show)</code> <code>WarcError</code>, <code>ValidationIssueKind</code>, <code>ValidationIssue</code></td></tr><tr><td><code>types.blood</code></td><td><code>ByteRange</code>, <code>WarcVersion</code>, all 8 <code>RecordType</code>s, <code>TruncatedReason</code>, <code>DigestValue</code>, profile URIs</td></tr><tr><td><code>header.blood</code></td><td>All 30 official ISO 28500 &amp; IIPC headers (<code>HeaderKind</code>, <code>WarcHeader</code>) + O(1) length/byte matcher</td></tr><tr><td><code>parser.blood</code></td><td>Zero-copy <code>WarcIter</code>, 56-byte <code>WarcRecordRef</code>, <code>HeaderIter</code>, RFC 2822 folding, owned <code>WarcRecord</code></td></tr><tr><td><code>payload.blood</code></td><td>Zero-copy <code>split_http_payload</code> / <code>HttpHeaderIter</code> and <code>application/warc-fields</code> <code>WarcFieldsIter</code></td></tr><tr><td><code>validate.blood</code></td><td>Strict ISO 28500:2009 &amp; 2017 validator, <code>&lt;uri&gt;</code> / <code>&lt;urn:uuid:...&gt;</code> and RFC 3339 date checks</td></tr><tr><td><code>writer.blood</code></td><td><code>WarcRecordBuilder</code>, <code>write_record</code>, <code>write_record_into</code>, <code>write_record_ref_into</code></td></tr></tbody></table></div>
+<h2 id="doc-feature-parity-vs-jedirezawarc-040-iso-28500">Feature Parity vs <code>jedireza/warc</code> (<code>0.4.0</code>) &amp; ISO 28500<a class="heading-anchor" href="#doc-feature-parity-vs-jedirezawarc-040-iso-28500" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Feature</th><th><code>warc_archive</code> (<code>v0.1.0</code>)</th><th><code>jedireza/warc</code> (<code>0.4.0</code>)</th><th>Notes</th></tr></thead><tbody><tr><td>WARC 1.0 (<code>ISO 28500:2009</code>)</td><td>Supported</td><td>Supported</td><td>Strict <code>\r\n</code> &amp; <code>\r\n\r\n</code> framing + optional lenient mode</td></tr><tr><td>WARC 1.1 (<code>ISO 28500:2017</code>)</td><td>Supported</td><td>Partial</td><td>Full WARC 1.1 headers &amp; fractional-second UTC timestamps</td></tr><tr><td>All 8 <code>RecordType</code>s + <code>Unknown</code></td><td>Supported</td><td>Supported</td><td>Zero-alloc case-insensitive length/byte dispatch</td></tr><tr><td>Official ISO 28500 headers</td><td>21 + 9 IIPC</td><td>19</td><td>Includes <code>WARC-Refers-To-Target-URI</code>, <code>WARC-Refers-To-Date</code>, IIPC headers</td></tr><tr><td>Zero-copy streaming (<code>0</code> allocs)</td><td>Supported</td><td>No</td><td>Verified by <code>@budget(max_heap_allocs: 0)</code> tests</td></tr><tr><td>RFC 2822 folded continuation lines</td><td>Supported</td><td>No</td><td>Detection + <code>unfold_header_value</code></td></tr><tr><td>Multi-value <code>WARC-Concurrent-To</code></td><td>Supported</td><td>No (<code>HashMap</code>)</td><td>Preserves header order and duplicates</td></tr><tr><td>HTTP payload split (<code>response</code>/<code>request</code>)</td><td>Supported</td><td>No</td><td>Zero-alloc start-line, headers, body split</td></tr><tr><td><code>application/warc-fields</code> parser</td><td>Supported</td><td>No</td><td>Zero-alloc <code>WarcFieldsIter</code> + owned <code>parse_warc_fields</code></td></tr><tr><td>ISO 28500 semantic validator</td><td>Supported</td><td>Partial</td><td>Full per-type mandatory/prohibited rules + URI/RFC 3339 validation</td></tr><tr><td>Canonical writer &amp; builder</td><td>Supported</td><td>Supported</td><td>Auto <code>Content-Length</code>, anti-CRLF-injection, byte-exact round-trip</td></tr><tr><td>Freestanding <code>wasm32-unknown-unknown</code></td><td>Supported (<code>0</code> imports)</td><td>No (<code>uuid</code>/<code>getrandom</code>)</td><td>Pure <code>caps: []</code>, zero host dependencies</td></tr><tr><td>GZIP multi-member <code>.warc.gz</code> I/O</td><td>Out of scope (pure core)</td><td>Optional (<code>gzip</code> feature)</td><td>Decompress chunks externally (e.g. <code>std.compress</code>), then pass <code>[u8]</code></td></tr><tr><td>Direct filesystem <code>from_path</code> I/O</td><td>Out of scope (<code>caps: []</code>)</td><td>Supported</td><td>Pass mmap/buffered <code>[u8]</code> from host layer</td></tr></tbody></table></div>
+<h2 id="doc-verification">Verification<a class="heading-anchor" href="#doc-verification" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-5" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-5"><span class="tok-kw">blood</span> <span class="tok-kw">check</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine vm
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine native
+<span class="tok-kw">blood</span> <span class="tok-kw">lint</span></code></pre></div>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>warc</code> 0.4.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>12934120659490033480</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 134 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 131-warc-archive Benchmark Workload (ISO 28500 WARC 1.0 &amp; 1.1 Streaming Archive Parse)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.276 ms/call</td><td class="num">0.550 ms/call</td><td><strong>Blood 1.99× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1876 KiB</td><td class="num">2188 KiB</td><td>-14%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">160.3 KiB</td><td class="num">357.2 KiB</td><td>-55%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">1.7s</td><td class="num">7.5s</td><td>4.4× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.345 ms/call</td><td class="num">N/A (not freestanding)</td><td>Only Blood runs freestanding</td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">20.9 KiB / <strong>7.3 KiB</strong></td><td class="num">N/A</td><td>Freestanding Blood only</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">14.9 KiB / <strong>6.4 KiB</strong></td><td class="num">N/A</td><td>Freestanding Blood only</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=27 executed=27 passed=27 failed=0 skipped=0 refused=0</code> (1.02s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 1.99× faster natively</strong> (<code>0.276 ms</code> vs <code>0.550 ms</code>) and Blood runs <strong>100% freestanding in WASM32</strong> (<code>0.345 ms</code>, <code>6.4 KiB</code> <code>Oz</code> gz, <code>0</code> host imports), whereas <code>warc</code> 0.4.0 fails freestanding <code>wasm32-unknown-unknown</code>, with <code>0 unsafe</code>, <code>caps: []</code>, -55% native ELF, and -14% Peak RSS.</p></blockquote>
+<h2 id="doc-license-credits">License &amp; Credits<a class="heading-anchor" href="#doc-license-credits" aria-label="Link to section">#</a></h2>
+<p>Licensed under the MIT License (see <a href="https://github.com/Blood-Libs/warc-archive/blob/main/LICENSE" rel="noopener"><code>LICENSE</code></a> and <a href="https://github.com/Blood-Libs/warc-archive/blob/main/NOTICE.md" rel="noopener"><code>NOTICE.md</code></a>). Inspired by the ISO 28500:2009 / ISO 28500:2017 standards and <a href="https://github.com/jedireza/warc" rel="noopener"><code>jedireza/warc</code></a> (Copyright (c) 2016 Reza Akhavan, MIT).</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">11 Blood files, 4,741 LOC, 22 public functions, and 34 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 10 of 10 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="error.blood  pub enum warcerror pub enum validationissuekind pub enum validationseverity pub struct validationissue"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">113 LOC</span><span class="mod-meta mod-hide-sm">4 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WarcError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ValidationIssueKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ValidationSeverity</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ValidationIssue</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="header.blood pub fn parse_header_kind(data: [u8], start: u64, end: u64) -&gt; headerkind pub enum headerkind pub enum warcheader"><summary><span class="mod-file">header.blood</span><span class="mod-meta mod-hide-sm">452 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">1 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> HeaderKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WarcHeader</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_header_kind(data: [<span class="tok-type">u8</span>], start: <span class="tok-type">u64</span>, end: <span class="tok-type">u64</span>) -&gt; HeaderKind</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/header.blood" rel="noopener">View header.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser.blood pub fn parse_u64_ascii(data: [u8], start: u64, end: u64) -&gt; u64 fails pub fn unfold_header_value(raw: [u8]) -&gt; str fails pub fn parse_record_ref(data: [u8]) -&gt; (warcrecordref, u64) fails pub fn parse_record(data: [u8]) -&gt; warcrecord fails pub fn parse_all_records(data: [u8]) -&gt; vec&lt;warcrecord&gt; fails pub struct parseoptions pub struct headerref pub struct headeriter pub struct warcrecordref pub struct warciter pub struct warcheaderentry pub struct warcrecord"><summary><span class="mod-file">parser.blood</span><span class="mod-meta mod-hide-sm">1048 LOC</span><span class="mod-meta mod-hide-sm">7 types</span><span class="mod-meta">5 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ParseOptions</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> HeaderRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> HeaderIter</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcRecordRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcIter</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcHeaderEntry</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcRecord</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u64_ascii(data: [<span class="tok-type">u8</span>], start: <span class="tok-type">u64</span>, end: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> unfold_header_value(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_record_ref(data: [<span class="tok-type">u8</span>]) -&gt; (WarcRecordRef, <span class="tok-type">u64</span>) <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_record(data: [<span class="tok-type">u8</span>]) -&gt; WarcRecord <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_all_records(data: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;WarcRecord&gt; <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/parser.blood" rel="noopener">View parser.blood on GitHub</a></p></div></details><details class="module-row" data-search="payload.blood pub fn find_http_header(body: [u8], payload: httppayloadref, name: str) -&gt; option&lt;byterange&gt; pub fn split_http_payload(body: [u8]) -&gt; httppayloadref fails pub fn parse_warc_fields(body: [u8]) -&gt; vec&lt;warcfield&gt; fails pub struct httppayloadref pub struct httpheaderref pub struct httpheaderiter pub struct warcfieldref pub struct warcfieldsiter pub struct warcfield"><summary><span class="mod-file">payload.blood</span><span class="mod-meta mod-hide-sm">302 LOC</span><span class="mod-meta mod-hide-sm">6 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> HttpPayloadRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> HttpHeaderRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> HttpHeaderIter</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcFieldRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcFieldsIter</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcField</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> find_http_header(body: [<span class="tok-type">u8</span>], payload: HttpPayloadRef, name: <span class="tok-type">str</span>) -&gt; <span class="tok-type">Option</span>&lt;ByteRange&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> split_http_payload(body: [<span class="tok-type">u8</span>]) -&gt; HttpPayloadRef <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_warc_fields(body: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;WarcField&gt; <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/payload.blood" rel="noopener">View payload.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood pub fn ascii_lower_byte(b: u8) -&gt; u8 pub fn is_ascii_ows(b: u8) -&gt; bool pub fn is_header_token_byte(b: u8) -&gt; bool pub const profile_identical_payload_1_0 pub const profile_server_not_modified_1_0 pub const profile_identical_payload_1_1 pub const profile_server_not_modified_1_1 pub struct byterange pub const empty_range pub enum warcversionkind pub enum warcversion pub enum recordtypekind pub enum recordtype pub enum truncatedreasonkind pub enum truncatedreason pub struct digestvalueref pub struct digestvalue"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">589 LOC</span><span class="mod-meta mod-hide-sm">14 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> PROFILE_IDENTICAL_PAYLOAD_1_0</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> PROFILE_SERVER_NOT_MODIFIED_1_0</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> PROFILE_IDENTICAL_PAYLOAD_1_1</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> PROFILE_SERVER_NOT_MODIFIED_1_1</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ByteRange</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EMPTY_RANGE</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WarcVersionKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WarcVersion</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> RecordTypeKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> RecordType</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> TruncatedReasonKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> TruncatedReason</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> DigestValueRef</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> DigestValue</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> ascii_lower_byte(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">u8</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_ascii_ows(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_header_token_byte(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="validate.blood pub fn is_valid_warc_uri(bytes: [u8]) -&gt; bool pub fn is_valid_urn_uuid(bytes: [u8]) -&gt; bool pub fn is_valid_rfc3339(bytes: [u8]) -&gt; bool pub fn is_valid_warc_date(bytes: [u8], version: warcversionkind) -&gt; bool pub fn validate_record(data: [u8], rec: warcrecordref) -&gt; vec&lt;validationissue&gt; pub fn validate_record_strict(data: [u8], rec: warcrecordref) "><summary><span class="mod-file">validate.blood</span><span class="mod-meta mod-hide-sm">568 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">6 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_warc_uri(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_urn_uuid(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_rfc3339(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_valid_warc_date(bytes: [<span class="tok-type">u8</span>], version: WarcVersionKind) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> validate_record(data: [<span class="tok-type">u8</span>], rec: WarcRecordRef) -&gt; <span class="tok-type">Vec</span>&lt;ValidationIssue&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> validate_record_strict(data: [<span class="tok-type">u8</span>], rec: WarcRecordRef)</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/validate.blood" rel="noopener">View validate.blood on GitHub</a></p></div></details><details class="module-row" data-search="writer.blood pub fn write_record_into(rec: warcrecord, mut out: std.bytes.bytes) pub fn write_record(rec: warcrecord) -&gt; vec&lt;u8&gt; fails pub fn write_records_into(recs: [warcrecord], mut out: std.bytes.bytes) pub fn write_record_ref_into(data: [u8], rec: warcrecordref, mut out: std.bytes.bytes) pub struct warcrecordbuilder"><summary><span class="mod-file">writer.blood</span><span class="mod-meta mod-hide-sm">325 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WarcRecordBuilder</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> write_record_into(rec: WarcRecord, <span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> write_record(rec: WarcRecord) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt; <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> write_records_into(recs: [WarcRecord], <span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> write_record_ref_into(data: [<span class="tok-type">u8</span>], rec: WarcRecordRef, <span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>)</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/warc-archive/blob/main/writer.blood" rel="noopener">View writer.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser_tests.blood test suite"><summary><span class="mod-file">parser_tests.blood</span><span class="mod-meta mod-hide-sm">688 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/warc-archive/blob/main/parser_tests.blood" rel="noopener">View parser_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_tests.blood test suite"><summary><span class="mod-file">property_tests.blood</span><span class="mod-meta mod-hide-sm">329 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/warc-archive/blob/main/property_tests.blood" rel="noopener">View property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="validate_payload_tests.blood test suite"><summary><span class="mod-file">validate_payload_tests.blood</span><span class="mod-meta mod-hide-sm">327 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/warc-archive/blob/main/validate_payload_tests.blood" rel="noopener">View validate_payload_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>warc_archive</code> will be documented in this file.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Core types &amp; error taxonomy (<code>error.blood</code>, <code>types.blood</code>):</strong></li><li>Zero-allocation <code>@derive(Copy, Eq, Show)</code> <code>WarcError</code>, <code>ValidationIssueKind</code>, <code>ValidationSeverity</code>, and <code>ValidationIssue</code>.</li><li><code>ByteRange</code>, <code>WarcVersion</code> / <code>WarcVersionKind</code> (<code>1.0</code>, <code>1.1</code>, <code>Other</code>), all 8 ISO 28500 <code>RecordType</code> / <code>RecordTypeKind</code> variants (<code>warcinfo</code>, <code>response</code>, <code>resource</code>, <code>request</code>, <code>metadata</code>, <code>revisit</code>, <code>conversion</code>, <code>continuation</code>) plus <code>Unknown</code>, <code>TruncatedReason</code>, <code>DigestValue</code> / <code>DigestValueRef</code>, and standard revisit profile URI constants.</li><li><strong>Official &amp; standard headers (<code>header.blood</code>):</strong></li><li>All 21 official ISO 28500:2009 &amp; ISO 28500:2017 headers plus 9 standard IIPC / archive ecosystem headers (30 named headers total) and <code>Unknown(str)</code>.</li><li>Zero-allocation case-insensitive <code>parse_header_kind</code> switching by length and discriminator byte with SIMD-accelerated <code>std.bytes.eq_ignore_ascii_case</code>.</li><li><strong>Zero-copy streaming parser (<code>parser.blood</code>):</strong></li><li><code>@derive(Copy)</code> <code>WarcIter</code>, 56-byte cache-line-sized <code>WarcRecordRef</code>, <code>HeaderIter</code>, and <code>HeaderRef</code> with SIMD <code>std.bytes.find_byte</code> line/colon scanning, RFC 2822 folded continuation header support, <code>unfold_header_value</code>, strict <code>\r\n</code> / <code>\r\n\r\n</code> validation, anti-DoS header count/byte limits, and ergonomic owned <code>WarcRecord</code> conversion.</li><li><strong>Payload helpers (<code>payload.blood</code>):</strong></li><li>Zero-copy <code>split_http_payload</code>, <code>HttpPayloadRef</code>, <code>HttpHeaderIter</code>, and <code>find_http_header</code> for HTTP <code>response</code> and <code>request</code> records.</li><li>Zero-copy <code>WarcFieldsIter</code> and owned <code>parse_warc_fields</code> for <code>application/warc-fields</code> (<code>warcinfo</code> and <code>metadata</code> records).</li><li><strong>ISO 28500 validator (<code>validate.blood</code>):</strong></li><li>Zero-allocation <code>is_valid_warc_uri</code>, <code>is_valid_urn_uuid</code>, <code>is_valid_rfc3339</code>, <code>is_valid_warc_date</code> (WARC 1.0 vs WARC 1.1 fractional seconds), <code>validate_record_strict</code>, and comprehensive diagnostic <code>validate_record</code>.</li><li><strong>Canonical writer &amp; builder (<code>writer.blood</code>):</strong></li><li>Fluent <code>WarcRecordBuilder</code>, <code>write_record</code>, <code>write_record_into</code>, <code>write_records_into</code>, and zero-parse <code>write_record_ref_into</code> with automatic <code>Content-Length</code> calculation and CR/LF injection rejection.</li><li><strong>Verification suite:</strong></li><li>27 tests across <code>parser_tests.blood</code>, <code>validate_payload_tests.blood</code>, and <code>property_tests.blood</code>, including <code>@budget(max_heap_allocs: 0)</code> proofs, exhaustive truncated-prefix tests, and <code>std.Tape</code> round-trip and zero-trap fuzzing.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Parsers &amp; Compilers. Topics: blood, blood-lang, common-crawl, iso-28500, warc, wasm32, web-archive, zero-alloc, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../minijinja/"><div class="pkg-card-top"><span class="pkg-name">minijinja</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Jinja2 template engine ported from mitsuhiko/minijinja</p></a><a class="pkg-card" href="../cel/"><div class="pkg-card-top"><span class="pkg-name">cel</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Google Common Expression Language (CEL) parser and evaluator</p></a><a class="pkg-card" href="../sqlparser/"><div class="pkg-card-top"><span class="pkg-name">sqlparser</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Multi-dialect SQL lexer, parser, AST, formatter, and analyzer</p></a><a class="pkg-card" href="../rrule/"><div class="pkg-card-top"><span class="pkg-name">rrule</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">RFC 5545 iCalendar recurrence engine with pure TZif/IANA DST database</p></a><a class="pkg-card" href="../oxc-parser/"><div class="pkg-card-top"><span class="pkg-name">oxc-parser</span><span class="pkg-ver">v0.2.1</span></div><p class="pkg-desc">JS (ES2024), TypeScript, and JSX/TSX lexer, arena AST parser, ESTree JSON &amp; printer</p></a><a class="pkg-card" href="../xml-encoding/"><div class="pkg-card-top"><span class="pkg-name">xml-encoding</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Immutable XML 1.0 DOM + XPath 1.0 and WHATWG Encoding Standard (40 encodings + CJK)</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../kafka-wire/"><span class="pager-dir">Previous package</span><span class="pager-name">kafka-wire</span></a><a class="next" href="../snmp-ber/"><span class="pager-dir">Next package</span><span class="pager-name">snmp-ber</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
