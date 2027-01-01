@@ -1,8 +1,18 @@
 # `warc_archive` — Pure Blood ISO 28500 WARC 1.0 & 1.1 Streaming Parser & Writer
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/warc-archive@v0.1.0 --name warc_archive` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/warc-archive/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/warc-archive/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/warc-archive@v0.1.0 --name warc_archive`
+> **Docs & Benchmarks:** [blood-libs.github.io/warc-archive/](https://blood-libs.github.io/warc-archive/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Compression & Integrity
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 0.276 ms | 0.550 ms | **Blood 1.99× faster** |
+| WASM32 `Oz` gz | 6.4 KiB | N/A (bindgen) | Blood only |
+| Native ELF / RSS | 160.3 KiB / 1876 KiB | 357.2 KiB / 2188 KiB | -55% ELF |
+| LLVM Tests | 27/27 passed (1.02s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 Clean-room, zero-copy streaming parser, ISO 28500 validator, payload helper suite, and canonical
 writer for **ISO 28500:2009 (WARC 1.0)** and **ISO 28500:2017 (WARC 1.1)** Web ARChive files
